@@ -1,0 +1,158 @@
+diff --git a/major_data_link_backend/src/services/partner-verification.service.ts b/major_data_link_backend/src/services/partner-verification.service.ts
+index 8f8da12..6b83fd9 100644
+--- a/major_data_link_backend/src/services/partner-verification.service.ts
++++ b/major_data_link_backend/src/services/partner-verification.service.ts
+@@ -24,11 +24,11 @@ type PartnerSlipResult = {
+ export type PartnerAsyncSubmitResult = { reference: string; ticketId: string; balanceAfter: number; status: 'pending' };
+ export type PartnerAsyncStatusResult = { reference: string; ticketId: string; status: 'pending' | 'success' | 'failed'; response: Record<string, unknown> | null };
+ 
+-function canTryNextVerificationProvider(result: { ok?: boolean; pending?: boolean; message?: string }) {
++function canTryNextVerificationProvider(result: { ok?: boolean; pending?: boolean; message?: string }, fallbackOnPending = false) {
+   // Any definitive rejection/error response may proceed to the next provider.
+   // Pending results and thrown/unknown outcomes are handled separately to
+   // avoid duplicate submissions while a provider may still be processing.
+-  return result.ok !== true && result.pending !== true;
++  return result.ok !== true && (fallbackOnPending || result.pending !== true);
+ }
+ 
+ const FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS = 5 * 60_000;
+@@ -37,6 +37,10 @@ const franceVerifiedChecksInFlight = new Set<string>();
+ const VERIFICATION_REPLAY_GRACE_MS = 120_000;
+ const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
+ 
++const PARTNER_PHONE_VERSION_PROVIDER: Record<'v1' | 'v2' | 'v3' | 'v4', VerificationProvider> = {
++  v1: 'techhub', v2: 'abjiktech', v3: 'franceverified', v4: 'hubbu'
++};
++
+ async function callPartnerSlipProvider<T>(service: string, provider: VerificationProvider, reference: string, call: () => Promise<T>): Promise<T> {
+   const startedAt = Date.now();
+   try {
+@@ -277,6 +281,8 @@ export async function purchasePartnerSlip(params: {
+   preferAbjiktech?: boolean;
+   fallbackProvider?: Exclude<VerificationProvider, 'manual'>;
+   fallbackProviders?: readonly Exclude<VerificationProvider, 'manual'>[];
++  /** Phone lookups: an uncertain (pending) provider response also moves on to the next provider. */
++  fallbackOnPending?: boolean;
+   fallbackService?: VerificationServiceKey;
+   // One call per provider this service could be routed to - same dispatch
+   // shape as purchaseSlip() in verification.service.ts. Previously this
+@@ -395,7 +401,7 @@ export async function purchasePartnerSlip(params: {
+     return { status: 'pending', message: 'We could not confirm the provider result. Your request is being checked; please do not submit it again.', reference: debit.transaction.reference, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
+   }
+   for (const fallbackProvider of fallbackProviders) {
+-    if (!canTryNextVerificationProvider(provider)) break;
++    if (!canTryNextVerificationProvider(provider, params.fallbackOnPending === true)) break;
+     const fallbackCall = params.callByProvider[fallbackProvider];
+     if (!fallbackCall) continue;
+     console.info('[partner-verification] definitive-failure fallback', JSON.stringify({ reference: debit.transaction.reference, from: actualProvider, to: fallbackProvider }));
+@@ -446,7 +452,7 @@ async function settlePartnerSlip(input: {
+   try {
+     let provider: Awaited<ReturnType<typeof primaryCall>> = await callPartnerSlipProvider(params.service, primaryProvider, debit.transaction.reference, primaryCall);
+     for (const fallbackProvider of fallbackProviders) {
+-      if (!canTryNextVerificationProvider(provider)) break;
++      if (!canTryNextVerificationProvider(provider, params.fallbackOnPending === true)) break;
+       const fallbackCall = params.callByProvider[fallbackProvider];
+       if (!fallbackCall) continue;
+       console.info('[partner-verification] definitive-failure fallback', JSON.stringify({ reference: debit.transaction.reference, from: actualProvider, to: fallbackProvider }));
+@@ -584,7 +590,10 @@ export const partnerVerification = {
+       partnerId, service, type: TransactionType.NIN_VERIFICATION,
+       description: 'NIN slip by phone (' + (version ?? 'managed') + ', ' + tier + ')',
+       operational: { mode: 'by_phone', tier, ...(version ? { version } : {}) }, pii: { phone }, idempotencyKey, background,
+-      providerOverride: 'techhub',
++      // The version pins its provider (v1 Techhub, v2 AbjikTech, v3 FranceVerified,
++      // v4 Hubbu). The managed tile (no version) follows the admin's configured provider.
++      ...(version ? { providerOverride: PARTNER_PHONE_VERSION_PROVIDER[version] } : {}),
++      fallbackOnPending: true,
+       fallbackProviders: ['abjiktech', 'franceverified', 'hubbu'],
+       ...(fallbackService ? { fallbackService } : {}),
+       callByProvider: {
+diff --git a/major_data_link_backend/src/services/verification.service.ts b/major_data_link_backend/src/services/verification.service.ts
+index cbd0f0a..23ef35a 100644
+--- a/major_data_link_backend/src/services/verification.service.ts
++++ b/major_data_link_backend/src/services/verification.service.ts
+@@ -515,11 +515,20 @@ async function purchaseSlip(params: {
+   // slipCallFor() usage at each call site below for which providers a given
+   // slip flow actually supports today.
+   callByProvider: Partial<Record<VerificationProvider, () => Promise<TechhubSlipResult>>>;
++  /**
++   * Phone lookups only: an uncertain (pending) response from one provider also moves
++   * on to the next. These lookups are read-only and the customer is debited once
++   * either way; the uncertain provider call is logged for reconciliation.
++   */
++  fallbackOnPending?: boolean;
+   /** Retry the same lookup with another provider after a definitive failure. */
+   retryNoRecordWith?: Partial<Record<VerificationProvider, () => Promise<TechhubSlipResult>>>;
+ }): Promise<SlipPurchaseResult> {
+   const price = await getVerificationPrice(params.service);
+-  const primaryProvider = params.providerOrder?.[0] ?? params.providerOverride ?? price.provider;
++  // A pinned provider (the V1..V4 tiles) is the primary lookup. providerOrder only
++  // sequences the fallbacks. It used to be read first, so V2/V4 customers were
++  // always sent to Techhub before AbjikTech/Hubbu.
++  const primaryProvider = params.providerOverride ?? params.providerOrder?.[0] ?? price.provider;
+   if (primaryProvider === 'manual') {
+     const debit = await debitWallet({
+       userId: params.userId, amount: price.unitPrice, type: params.transactionType, description: params.description,
+@@ -667,7 +676,8 @@ async function purchaseSlip(params: {
+   // A provider's explicit failure is a definitive response, so try the next
+   // configured provider regardless of the failure message. A pending result
+   // is different: the upstream may still complete it, so never duplicate it.
+-  const canFallback = (response: { ok?: boolean; pending?: boolean }) => response.ok !== true && response.pending !== true;
++  const canFallback = (response: { ok?: boolean; pending?: boolean }) =>
++    response.ok !== true && (params.fallbackOnPending === true || response.pending !== true);
+   let canTryFallback = canFallback(result);
+   const fallbackProviders = params.providerOrder?.filter((provider) => provider !== primaryProvider)
+     ?? [primaryProvider === 'techhub' ? 'franceverified' : 'techhub'];
+@@ -676,9 +686,12 @@ async function purchaseSlip(params: {
+     const fallbackCall = params.retryNoRecordWith?.[fallbackProvider];
+     if (!fallbackCall) continue;
+     console.info('[verification] ' + params.service + ' returned a definitive failure from ' + actualProvider + '; retrying ' + fallbackProvider);
++    if (result.pending) {
++      console.warn('[verification] ' + params.service + ' response from ' + actualProvider + ' was uncertain (ref ' + debit.reference + '); trying ' + fallbackProvider + '. Check ' + actualProvider + ' billing if needed.');
++    }
+     actualProvider = fallbackProvider;
+     result = await callProvider(fallbackProvider, fallbackCall);
+-    if (result.ok || result.pending) break;
++    if (result.ok || (result.pending && params.fallbackOnPending !== true)) break;
+     canTryFallback = canFallback(result);
+   }
+ 
+@@ -1147,6 +1160,7 @@ export function purchaseNinByPhone(params: {
+     idempotencyKey: params.idempotencyKey,
+     background: params.background,
+     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
++    fallbackOnPending: true,
+     callByProvider: {
+       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
+       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
+@@ -1179,6 +1193,7 @@ export function purchaseNinByPhoneV1(params: { userId: string; phone: string; ti
+     background: params.background,
+     providerOverride: 'techhub',
+     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
++    fallbackOnPending: true,
+     callByProvider: {
+       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
+       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
+@@ -1206,6 +1221,7 @@ export function purchaseNinByPhoneV2(params: { userId: string; phone: string; ti
+     background: params.background,
+     providerOverride: 'abjiktech',
+     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
++    fallbackOnPending: true,
+     callByProvider: {
+       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
+       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
+@@ -1227,6 +1243,7 @@ export function purchaseNinByPhoneV3(params: { userId: string; phone: string; ti
+     description: `NIN slip (V3, ${params.tier}) by Phone`, operational: { mode: 'by_phone', tier: params.tier },
+     pii: { phone: params.phone }, idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'franceverified',
+     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
++    fallbackOnPending: true,
+     callByProvider: {
+       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
+       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
+@@ -1248,6 +1265,7 @@ export function purchaseNinByPhoneV4(params: { userId: string; phone: string; ti
+     description: `NIN slip (V4, ${params.tier}) by Phone`, operational: { mode: 'by_phone', tier: params.tier },
+     pii: { phone: params.phone }, idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'hubbu',
+     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
++    fallbackOnPending: true,
+     callByProvider: {
+       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
+       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),

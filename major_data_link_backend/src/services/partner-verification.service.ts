@@ -24,11 +24,11 @@ type PartnerSlipResult = {
 export type PartnerAsyncSubmitResult = { reference: string; ticketId: string; balanceAfter: number; status: 'pending' };
 export type PartnerAsyncStatusResult = { reference: string; ticketId: string; status: 'pending' | 'success' | 'failed'; response: Record<string, unknown> | null };
 
-function canTryNextVerificationProvider(result: { ok?: boolean; pending?: boolean; message?: string }) {
+function canTryNextVerificationProvider(result: { ok?: boolean; pending?: boolean; message?: string }, fallbackOnPending = false) {
   // Any definitive rejection/error response may proceed to the next provider.
   // Pending results and thrown/unknown outcomes are handled separately to
   // avoid duplicate submissions while a provider may still be processing.
-  return result.ok !== true && result.pending !== true;
+  return result.ok !== true && (fallbackOnPending || result.pending !== true);
 }
 
 const FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS = 5 * 60_000;
@@ -36,6 +36,10 @@ const TECHHUB_STATUS_POLL_INTERVAL_MS = 60_000;
 const franceVerifiedChecksInFlight = new Set<string>();
 const VERIFICATION_REPLAY_GRACE_MS = 120_000;
 const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
+
+const PARTNER_PHONE_VERSION_PROVIDER: Record<'v1' | 'v2' | 'v3' | 'v4', VerificationProvider> = {
+  v1: 'techhub', v2: 'abjiktech', v3: 'franceverified', v4: 'hubbu'
+};
 
 async function callPartnerSlipProvider<T>(service: string, provider: VerificationProvider, reference: string, call: () => Promise<T>): Promise<T> {
   const startedAt = Date.now();
@@ -277,6 +281,8 @@ export async function purchasePartnerSlip(params: {
   preferAbjiktech?: boolean;
   fallbackProvider?: Exclude<VerificationProvider, 'manual'>;
   fallbackProviders?: readonly Exclude<VerificationProvider, 'manual'>[];
+  /** Phone lookups: an uncertain (pending) provider response also moves on to the next provider. */
+  fallbackOnPending?: boolean;
   fallbackService?: VerificationServiceKey;
   // One call per provider this service could be routed to - same dispatch
   // shape as purchaseSlip() in verification.service.ts. Previously this
@@ -395,7 +401,7 @@ export async function purchasePartnerSlip(params: {
     return { status: 'pending', message: 'We could not confirm the provider result. Your request is being checked; please do not submit it again.', reference: debit.transaction.reference, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
   }
   for (const fallbackProvider of fallbackProviders) {
-    if (!canTryNextVerificationProvider(provider)) break;
+    if (!canTryNextVerificationProvider(provider, params.fallbackOnPending === true)) break;
     const fallbackCall = params.callByProvider[fallbackProvider];
     if (!fallbackCall) continue;
     console.info('[partner-verification] definitive-failure fallback', JSON.stringify({ reference: debit.transaction.reference, from: actualProvider, to: fallbackProvider }));
@@ -446,7 +452,7 @@ async function settlePartnerSlip(input: {
   try {
     let provider: Awaited<ReturnType<typeof primaryCall>> = await callPartnerSlipProvider(params.service, primaryProvider, debit.transaction.reference, primaryCall);
     for (const fallbackProvider of fallbackProviders) {
-      if (!canTryNextVerificationProvider(provider)) break;
+      if (!canTryNextVerificationProvider(provider, params.fallbackOnPending === true)) break;
       const fallbackCall = params.callByProvider[fallbackProvider];
       if (!fallbackCall) continue;
       console.info('[partner-verification] definitive-failure fallback', JSON.stringify({ reference: debit.transaction.reference, from: actualProvider, to: fallbackProvider }));
@@ -584,7 +590,10 @@ export const partnerVerification = {
       partnerId, service, type: TransactionType.NIN_VERIFICATION,
       description: 'NIN slip by phone (' + (version ?? 'managed') + ', ' + tier + ')',
       operational: { mode: 'by_phone', tier, ...(version ? { version } : {}) }, pii: { phone }, idempotencyKey, background,
-      providerOverride: 'techhub',
+      // The version pins its provider (v1 Techhub, v2 AbjikTech, v3 FranceVerified,
+      // v4 Hubbu). The managed tile (no version) follows the admin's configured provider.
+      ...(version ? { providerOverride: PARTNER_PHONE_VERSION_PROVIDER[version] } : {}),
+      fallbackOnPending: true,
       fallbackProviders: ['abjiktech', 'franceverified', 'hubbu'],
       ...(fallbackService ? { fallbackService } : {}),
       callByProvider: {

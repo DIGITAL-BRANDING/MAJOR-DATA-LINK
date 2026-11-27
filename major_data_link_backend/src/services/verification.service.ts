@@ -515,11 +515,20 @@ async function purchaseSlip(params: {
   // slipCallFor() usage at each call site below for which providers a given
   // slip flow actually supports today.
   callByProvider: Partial<Record<VerificationProvider, () => Promise<TechhubSlipResult>>>;
+  /**
+   * Phone lookups only: an uncertain (pending) response from one provider also moves
+   * on to the next. These lookups are read-only and the customer is debited once
+   * either way; the uncertain provider call is logged for reconciliation.
+   */
+  fallbackOnPending?: boolean;
   /** Retry the same lookup with another provider after a definitive failure. */
   retryNoRecordWith?: Partial<Record<VerificationProvider, () => Promise<TechhubSlipResult>>>;
 }): Promise<SlipPurchaseResult> {
   const price = await getVerificationPrice(params.service);
-  const primaryProvider = params.providerOrder?.[0] ?? params.providerOverride ?? price.provider;
+  // A pinned provider (the V1..V4 tiles) is the primary lookup. providerOrder only
+  // sequences the fallbacks. It used to be read first, so V2/V4 customers were
+  // always sent to Techhub before AbjikTech/Hubbu.
+  const primaryProvider = params.providerOverride ?? params.providerOrder?.[0] ?? price.provider;
   if (primaryProvider === 'manual') {
     const debit = await debitWallet({
       userId: params.userId, amount: price.unitPrice, type: params.transactionType, description: params.description,
@@ -667,7 +676,8 @@ async function purchaseSlip(params: {
   // A provider's explicit failure is a definitive response, so try the next
   // configured provider regardless of the failure message. A pending result
   // is different: the upstream may still complete it, so never duplicate it.
-  const canFallback = (response: { ok?: boolean; pending?: boolean }) => response.ok !== true && response.pending !== true;
+  const canFallback = (response: { ok?: boolean; pending?: boolean }) =>
+    response.ok !== true && (params.fallbackOnPending === true || response.pending !== true);
   let canTryFallback = canFallback(result);
   const fallbackProviders = params.providerOrder?.filter((provider) => provider !== primaryProvider)
     ?? [primaryProvider === 'techhub' ? 'franceverified' : 'techhub'];
@@ -676,9 +686,12 @@ async function purchaseSlip(params: {
     const fallbackCall = params.retryNoRecordWith?.[fallbackProvider];
     if (!fallbackCall) continue;
     console.info('[verification] ' + params.service + ' returned a definitive failure from ' + actualProvider + '; retrying ' + fallbackProvider);
+    if (result.pending) {
+      console.warn('[verification] ' + params.service + ' response from ' + actualProvider + ' was uncertain (ref ' + debit.reference + '); trying ' + fallbackProvider + '. Check ' + actualProvider + ' billing if needed.');
+    }
     actualProvider = fallbackProvider;
     result = await callProvider(fallbackProvider, fallbackCall);
-    if (result.ok || result.pending) break;
+    if (result.ok || (result.pending && params.fallbackOnPending !== true)) break;
     canTryFallback = canFallback(result);
   }
 
@@ -1147,6 +1160,7 @@ export function purchaseNinByPhone(params: {
     idempotencyKey: params.idempotencyKey,
     background: params.background,
     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
@@ -1179,6 +1193,7 @@ export function purchaseNinByPhoneV1(params: { userId: string; phone: string; ti
     background: params.background,
     providerOverride: 'techhub',
     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
@@ -1206,6 +1221,7 @@ export function purchaseNinByPhoneV2(params: { userId: string; phone: string; ti
     background: params.background,
     providerOverride: 'abjiktech',
     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
@@ -1227,6 +1243,7 @@ export function purchaseNinByPhoneV3(params: { userId: string; phone: string; ti
     description: `NIN slip (V3, ${params.tier}) by Phone`, operational: { mode: 'by_phone', tier: params.tier },
     pii: { phone: params.phone }, idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'franceverified',
     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
@@ -1248,6 +1265,7 @@ export function purchaseNinByPhoneV4(params: { userId: string; phone: string; ti
     description: `NIN slip (V4, ${params.tier}) by Phone`, operational: { mode: 'by_phone', tier: params.tier },
     pii: { phone: params.phone }, idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'hubbu',
     providerOrder: ['techhub', 'abjiktech', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
