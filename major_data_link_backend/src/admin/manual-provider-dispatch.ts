@@ -27,16 +27,22 @@ function displayIdentifier(pii: Record<string, unknown> | null) {
   }
   if (typeof pii.first_name === 'string' || typeof pii.last_name === 'string') {
     const name = [pii.first_name, pii.middle_name, pii.last_name].filter((part): part is string => typeof part === 'string' && Boolean(part.trim())).join(' ');
-    const phone = typeof pii.phone_number === 'string' ? ` · Phone: ••••••${pii.phone_number.slice(-4)}` : '';
+    const phone = typeof pii.phone_number === 'string' ? ` · Phone: ${pii.phone_number.trim()}` : '';
     return `${name}${phone}${typeof pii.nin === 'string' ? ` · NIN: ${pii.nin}` : ''}${typeof pii.date_of_birth === 'string' ? ` · DOB: ${pii.date_of_birth}` : ''}`;
   }
   for (const [key, label] of [['nin', 'NIN'], ['tracking_id', 'Tracking ID']] as const) {
     const value = pii[key];
     if (typeof value === 'string' && value.trim()) return `${label}: ${value.trim()}`;
   }
-  for (const [key, label] of [['bvn', 'BVN'], ['phone_number', 'Phone'], ['phone', 'Phone']] as const) {
+  // Phone numbers are shown in full: the admin must type/forward them to the
+  // provider when processing manually. BVN stays masked.
+  for (const [key, label] of [['phone_number', 'Phone'], ['phone', 'Phone']] as const) {
     const value = pii[key];
-    if (typeof value === 'string' && value.trim()) return `${label}: ••••••${value.slice(-4)}`;
+    if (typeof value === 'string' && value.trim()) return `${label}: ${value.trim()}`;
+  }
+  {
+    const bvn = pii.bvn;
+    if (typeof bvn === 'string' && bvn.trim()) return `BVN: ••••••${bvn.slice(-4)}`;
   }
   return '—';
 }

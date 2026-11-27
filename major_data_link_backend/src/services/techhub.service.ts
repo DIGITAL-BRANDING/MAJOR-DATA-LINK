@@ -215,6 +215,20 @@ type SlipTransport = 'json' | 'form' | 'form_query';
 const ALL_TRANSPORTS: SlipTransport[] = ['json', 'form', 'form_query'];
 // Remembers, per endpoint path, which transport Techhub actually accepted.
 const preferredTransport = new Map<string, SlipTransport>();
+// Same idea for the request-field spelling (index into the endpoint's body variants).
+const preferredVariant = new Map<string, number>();
+
+/**
+ * Techhub's NIN-by-phone endpoints have answered "Missing parameter" to a body
+ * holding only `phone`, while their BVN Retrieval endpoint documents the same
+ * value as `phone_number`. A "missing parameter" answer proves nothing was
+ * processed or billed, so it is safe to retry the same lookup under the other
+ * spelling. `phone` stays first (the documented name); the combined variant is
+ * the last resort.
+ */
+function phoneBodyVariants(phone: string): Record<string, unknown>[] {
+  return [{ phone }, { phone_number: phone }, { phone, phone_number: phone }];
+}
 
 function providerMessageText(data: unknown): string {
   const record = (data && typeof data === 'object' ? data : {}) as Record<string, unknown>;
@@ -245,6 +259,14 @@ export class TechhubService {
     return first ? [first, ...ALL_TRANSPORTS.filter((t) => t !== first)] : ALL_TRANSPORTS;
   }
 
+
+  /** Every (field spelling x transport) combination to try, remembered winner first. */
+  private attemptLadder(path: string, variantCount: number): { variant: number; transport: SlipTransport }[] {
+    const firstVariant = Math.min(preferredVariant.get(path) ?? 0, variantCount - 1);
+    const variantOrder = [firstVariant, ...Array.from({ length: variantCount }, (_, i) => i).filter((i) => i !== firstVariant)];
+    const transports = this.transportLadder(path);
+    return variantOrder.flatMap((variant) => transports.map((transport) => ({ variant, transport })));
+  }
 
   private baseUrl() {
     return env.TECHHUB_BASE_URL.replace(/\/$/, '');
@@ -287,14 +309,15 @@ export class TechhubService {
   }
 
   async ninByPhone(phone: string, tier: Exclude<TechhubSlipTier, 'vnin'>) {
-    // Techhub's published request schema is exactly `{ api_key, phone }`.
-    // Do not add aliases here: some upstream endpoint variants use strict
-    // validation and can dispatch unexpectedly when sent extra fields.
-    return this.postSlip(NIN_BY_PHONE_PATH[tier], { phone }, { service: 'nin' });
+    // Techhub's published request schema is `{ api_key, phone }`, but live
+    // endpoints have rejected it as "Missing parameter". Only after such a
+    // rejection (which proves nothing was processed) does postSlip retry with
+    // `phone_number`, then with both - see phoneBodyVariants.
+    return this.postSlip(NIN_BY_PHONE_PATH[tier], { phone }, { service: 'nin', bodyVariants: phoneBodyVariants(phone) });
   }
 
   async ninPersonalInfoByPhone(phone: string) {
-    return this.postSlip(NIN_BY_PHONE_PATH.regular, { phone }, { personalInfoSlip: true, service: 'nin' });
+    return this.postSlip(NIN_BY_PHONE_PATH.regular, { phone }, { personalInfoSlip: true, service: 'nin', bodyVariants: phoneBodyVariants(phone) });
   }
 
   async ninByDemographic(params: { firstname: string; lastname: string; dob: string; gender?: string }) {
@@ -360,7 +383,7 @@ export class TechhubService {
     return response;
   }
 
-  private async postSlip(path: string, body: Record<string, unknown>, options: { personalInfoSlip?: boolean; service: 'nin' | 'bvn' }): Promise<TechhubSlipResult> {
+  private async postSlip(path: string, body: Record<string, unknown>, options: { personalInfoSlip?: boolean; service: 'nin' | 'bvn'; bodyVariants?: Record<string, unknown>[] }): Promise<TechhubSlipResult> {
     const startedAt = Date.now();
     if (env.MOCK_TECHHUB) {
       const userData = { first_name: 'JOHN', last_name: 'DOE', gender: 'MALE', ...body };
@@ -381,7 +404,7 @@ export class TechhubService {
       };
     }
 
-    const payload = { api_key: this.apiKey(options.service), ...body };
+    const apiKey = this.apiKey(options.service);
     let response: Response;
     let data: TechhubSlipResponse;
     try {
@@ -390,19 +413,22 @@ export class TechhubService {
       // "missing parameter" error for an otherwise valid JSON request. That
       // answer proves nothing was processed, so walking down the ladder is
       // safe and cannot double-bill (the wallet debit lives outside this
-      // transport method). The first transport the endpoint accepts is
-      // remembered so later calls skip the failed attempts.
-      const ladder = this.transportLadder(path);
+      // transport method). The ladder is field-spelling x transport; the first
+      // combination the endpoint accepts is remembered so later calls skip the
+      // failed attempts.
+      const variants = options.bodyVariants?.length ? options.bodyVariants : [body];
+      const attempts = this.attemptLadder(path, variants.length);
       response = undefined as unknown as Response;
       data = {} as TechhubSlipResponse;
-      for (const transport of ladder) {
-        response = await this.requestSlip(path, payload, transport);
+      for (const { variant, transport } of attempts) {
+        response = await this.requestSlip(path, { api_key: apiKey, ...variants[variant] }, transport);
         data = (await response.json().catch(() => ({}))) as TechhubSlipResponse;
         if (!isMissingParameterResponse(response.status, data)) {
           preferredTransport.set(path, transport);
+          preferredVariant.set(path, variant);
           break;
         }
-        console.warn(`[techhub] ${transport} body rejected as missing parameters (path=${path}, http=${response.status}, fields=${Object.keys(payload).filter((k) => k !== 'api_key').join(',')}, provider_message=${JSON.stringify(providerMessageText(data))})`);
+        console.warn(`[techhub] ${transport} body rejected as missing parameters (path=${path}, http=${response.status}, fields=${Object.keys(variants[variant]).join(',')}, provider_message=${JSON.stringify(providerMessageText(data))})`);
       }
     } catch (error) {
       console.error(`[techhub] network error calling ${path}:`, error);
@@ -620,20 +646,29 @@ export class TechhubService {
       return { ok: true, ticketId: `MOCK-${Date.now()}`, message: 'Request submitted successfully (mock)', raw: { mock: true } };
     }
 
+    // Same redirect-safe request + transport ladder as the slip endpoints: a
+    // bare-host -> www redirect would otherwise turn this POST into a bodyless
+    // GET (Techhub then says "missing parameters"), and a "missing parameter"
+    // answer proves nothing was submitted, so retrying another encoding of the
+    // same body cannot create a second ticket.
+    const payload = { api_key: this.apiKey(service), ...body };
     let response: Response;
+    let data: TechhubAsyncSubmitResponse = {};
     try {
-      response = await fetch(`${this.baseUrl()}/${path}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: this.apiKey(service), ...body }),
-        signal: AbortSignal.timeout(TECHHUB_REQUEST_TIMEOUT_MS)
-      });
+      response = undefined as unknown as Response;
+      for (const transport of this.transportLadder(path)) {
+        response = await this.requestSlip(path, payload, transport);
+        data = (await response.json().catch(() => ({}))) as TechhubAsyncSubmitResponse;
+        if (!isMissingParameterResponse(response.status, data)) {
+          preferredTransport.set(path, transport);
+          break;
+        }
+        console.warn(`[techhub] ${transport} body rejected as missing parameters (path=${path}, http=${response.status}, fields=${Object.keys(body).join(',')}, provider_message=${JSON.stringify(providerMessageText(data))})`);
+      }
     } catch (error) {
       console.error(`[techhub] network error calling ${path}:`, error);
       return { ok: false, message: 'Could not reach the verification provider - please try again shortly', raw: null };
     }
-
-    const data = (await response.json().catch(() => ({}))) as TechhubAsyncSubmitResponse;
 
     if (data.balance !== undefined) {
       this.recordProviderBalance(data.balance).catch((err) =>
