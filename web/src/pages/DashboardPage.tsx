@@ -19,41 +19,10 @@ import AppShell from '../components/AppShell';
 import NotificationPopup from '../components/NotificationPopup';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
-import { SERVICES, TINT_CLASSES } from '../lib/services';
+import { GROUPS_WITH_OWN_PAGE, SERVICE_GROUPS, SERVICES, activeServiceCount, isServiceInactive } from '../lib/services';
+import ServiceTile from '../components/ServiceTile';
 import { supportWhatsappLink } from '../lib/contact';
 import WhatsAppIcon from '../components/WhatsAppIcon';
-
-const SERVICE_IMAGES: Record<string, string> = {
-  'Buy Data': '/branding/logo.png',
-  'Buy Airtime': '/branding/logo.png',
-  'Airtime to Cash': '/branding/logo.png',
-  'Cable TV': '/branding/logo.png',
-  Electricity: '/branding/logo.png',
-  'NIN Phone Verification': '/branding/NIN_Phone_Verification.png',
-  'Phone Multiple': '/branding/Phone Multiple.png',
-  'CAC Services': '/branding/CAC Services.png',
-  'BVN Verification': '/branding/BVN Verifications.png',
-  'IPE Clearance (Instant)': '/branding/IPE Clearance.png',
-  Validation: '/branding/Validation.png',
-  Personalization: '/branding/Personalization.png',
-  'BVN Retrieval': '/branding/BVN Retrieval.png',
-  'Self Service Unlink': '/branding/Self Service Unlink.png',
-  'NIN Modifications': '/branding/NIN Modification.png',
-  'Birth Attestation': '/branding/Birth Attestation.png',
-  'TIN Certificate': '/branding/TIN Certificate.png',
-  'Newspaper Publication': '/branding/Demographic Serach.png',
-  'Demographic Search': '/branding/Demographic Serach.png',
-  'BVN Licence Creation': '/branding/BVN Verifications.png',
-  'BVN Modification': '/branding/BVN Modification.png',
-  'BVN CRM': '/branding/BVN CRM.png',
-  'Result Checkers': '/branding/results.png',
-  'JAMB Services': '/branding/Jamb.jpg',
-  'School Website': '/branding/logo.png',
-  'Bulk SMS': '/branding/logo.png',
-  'NIN Services': '/branding/Validation.png',
-  'BVN Services': '/branding/BVN Verifications.png',
-  'SCUML Registration': '/branding/CAC Services.png',
-};
 
 const BALANCE_HIDDEN_KEY = 'wallet_balance_hidden';
 function readBalanceHidden() {
@@ -184,14 +153,17 @@ export default function DashboardPage() {
   // actually bought something, they know how the site works and this just
   // becomes clutter above their real activity.
   const isFirstTimeUser = loadedTransactions && transactions.length === 0;
-  // Keep the more useful day-to-day purchases first. NIN Phone Verification
-  // remains in the catalog and route for future use, but is intentionally
-  // hidden here because NIN Services already covers that workflow.
+  // Keep the more useful day-to-day purchases first, then the service groups.
+  // NIN Phone Verification remains in the catalog and route for future use, but
+  // is intentionally hidden here because NIN Services already covers that
+  // workflow. CAC and TIN services are not listed one by one: they live inside
+  // their CAC Services / TIN Services tile.
   const dashboardServices = SERVICES
-    .filter((service) => service.label !== 'CAC Registration' && service.label !== 'NIN Phone Verification')
+    .filter((service) => service.label !== 'NIN Phone Verification')
+    .filter((service) => !service.group || !GROUPS_WITH_OWN_PAGE.includes(service.group))
     .slice()
     .sort((a, b) => {
-      const order = ['Buy Data', 'Buy Airtime', 'NIN Services'];
+      const order = ['Buy Data', 'Buy Airtime', 'NIN Services', 'BVN Services', 'CAC Services', 'TIN Services'];
       const aIndex = order.indexOf(a.label);
       const bIndex = order.indexOf(b.label);
       return (aIndex === -1 ? order.length : aIndex) - (bIndex === -1 ? order.length : bIndex);
@@ -389,9 +361,22 @@ export default function DashboardPage() {
       <div className="mt-8">
         <h2 className="font-display text-base font-semibold text-ink-900">Services</h2>
         <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5">
-          {dashboardServices.map((service) => (
-            <ServiceTile key={service.route} {...service} inactive={isServiceInactive(service.statusKey, inactiveServiceKeys)} />
-          ))}
+          {dashboardServices.map((service) => {
+            // A tile that holds several services shows how many are active
+            // right now; it only reads "Unavailable" when none are.
+            const count = service.hub ? activeServiceCount(service.hub, inactiveServiceKeys) : null;
+            const group = service.hub ? SERVICE_GROUPS[service.hub] : null;
+            return (
+              <ServiceTile
+                key={service.route}
+                {...service}
+                inactive={count === null ? isServiceInactive(service.statusKey, inactiveServiceKeys) : count === 0}
+                subtitle={count === null || !group ? undefined : count === 0 ? 'No active service' : `${count} active service${count === 1 ? '' : 's'}`}
+                detail={group?.summary}
+                image={group?.image}
+              />
+            );
+          })}
         </div>
       </div>
 
@@ -450,52 +435,6 @@ function HowItWorksStep({
         <p className="font-body text-xs text-slate-600">{detail}</p>
       </div>
     </li>
-  );
-}
-
-/**
- * A tile with no statusKey is never marked inactive (multi-sub-type
- * services like CAC/NIN Modification - the backend still enforces those
- * per sub-type on submit, this just isn't the right place to show it).
- * `null` inactiveKeys means the /public/service-status fetch hasn't
- * resolved (or failed) yet - default to available rather than flashing
- * an incorrect "Unavailable" badge for a moment.
- */
-function isServiceInactive(statusKey: string | string[] | undefined, inactiveKeys: Set<string> | null): boolean {
-  if (!statusKey || !inactiveKeys) return false;
-  const keys = Array.isArray(statusKey) ? statusKey : [statusKey];
-  return keys.every((key) => inactiveKeys.has(key));
-}
-
-function ServiceTile({
-  label,
-  icon: Icon,
-  route,
-  tint,
-  implemented,
-  inactive,
-}: (typeof SERVICES)[number] & { inactive: boolean }) {
-  const colors = TINT_CLASSES[tint];
-  return (
-    <Link
-      to={route}
-      className="tile-premium group relative flex min-h-40 flex-col items-center justify-center overflow-hidden rounded-2xl p-4 text-center transition duration-200 hover:-translate-y-1"
-    >
-      {!implemented && (
-        <span className="tile-premium-badge absolute right-2 top-2 z-10 rounded-full px-2 py-1 font-body text-[9px] font-semibold uppercase tracking-wide">
-          Soon
-        </span>
-      )}
-      {implemented && inactive && (
-        <span className="absolute right-2 top-2 z-10 rounded-full bg-ember-500 px-2 py-1 font-body text-[9px] font-semibold uppercase tracking-wide text-white">
-          Unavailable
-        </span>
-      )}
-      <div className={`relative z-10 h-16 w-16 overflow-hidden rounded-2xl border-2 border-white shadow-sm ${colors.bg} ${inactive ? 'opacity-50 grayscale' : ''}`}>
-        {SERVICE_IMAGES[label] ? <img src={SERVICE_IMAGES[label]} alt="" className="h-full w-full object-contain p-1 transition duration-200 group-hover:scale-110" /> : <span className={`absolute inset-0 flex items-center justify-center ${colors.text}`}><Icon size={24} /></span>}
-      </div>
-      <span className="tile-premium-label relative z-10 mt-3 font-body text-sm font-bold leading-tight">{label}</span>
-    </Link>
   );
 }
 

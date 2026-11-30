@@ -2,6 +2,7 @@ import { type ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth';
 import { SERVICES } from './lib/services';
+import ServiceGroupPage from './pages/ServiceGroupPage';
 import LandingPage from './pages/LandingPage';
 import LoginPage from './pages/LoginPage';
 import ForgotPasswordPage from './pages/ForgotPasswordPage';
@@ -94,6 +95,8 @@ export default function App() {
           <Route path="/demo" element={<ProtectedRoute><VerificationPage mode="nin" initialService="demographic" /></ProtectedRoute>} />
           <Route path="/techhub-verification" element={<ProtectedRoute><TechhubDataVerifyPage /></ProtectedRoute>} />
           <Route path="/cac" element={<ProtectedRoute><CacServicesPage /></ProtectedRoute>} />
+          <Route path="/cac-services" element={<ProtectedRoute><ServiceGroupPage group="cac" /></ProtectedRoute>} />
+          <Route path="/tin-services" element={<ProtectedRoute><ServiceGroupPage group="tin" /></ProtectedRoute>} />
           <Route path="/verifications" element={<ProtectedRoute><ServiceHistoryPage /></ProtectedRoute>} />
           <Route path="/bvn-modification" element={<ProtectedRoute><BvnModificationPage /></ProtectedRoute>} />
           <Route path="/bvn-crm" element={<ProtectedRoute><BvnCrmPage /></ProtectedRoute>} />
