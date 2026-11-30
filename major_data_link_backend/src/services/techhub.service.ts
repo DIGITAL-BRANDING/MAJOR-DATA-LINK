@@ -457,9 +457,30 @@ export class TechhubService {
     });
     const providerStatus = typeof data.status === 'string' ? data.status.trim().toLowerCase() : data.status;
 
-    const explicitFailure = providerStatus === 'error' || providerStatus === 'failed' || data.success === false ||
-      Boolean(data.error_code) || (response.status >= 400 && response.status < 500);
-    console.info('[techhub] slip response', JSON.stringify({ endpoint: path, http_status: response.status, duration_ms: Date.now() - startedAt, outcome: isSuccess ? 'success' : explicitFailure ? 'failed' : 'unconfirmed' }));
+    const providerMessages = responseRecords
+      .flatMap((record) => ['message', 'error', 'error_message', 'description', 'detail'].map((key) => record[key]))
+      .filter((value): value is string => typeof value === 'string' && value.trim().length > 0);
+    const failureMessage = providerMessages.join(' ').toLowerCase();
+    const failureStates = new Set(['error', 'failed', 'failure', 'rejected', 'declined', 'unsuccessful', 'not_found', 'not found']);
+    const nestedFailure = responseRecords.some((record) => {
+      const status = typeof record.status === 'string' ? record.status.trim().toLowerCase() : record.status;
+      const state = typeof record.state === 'string' ? record.state.trim().toLowerCase() : record.state;
+      return record.success === false || record.error_code !== undefined || record.errorCode !== undefined ||
+        (typeof status === 'string' && failureStates.has(status)) || (typeof state === 'string' && failureStates.has(state));
+    });
+    const lookupFailurePattern = /no\s+(?:record|data|match)\s+(?:was\s+)?found|(?:nin|bvn|record|data)\s+(?:was\s+)?not\s+found|insufficient\s+(?:(?:account|wallet)\s+)?balance|low\s+balance|balance\s+too\s+low|\b(?:error|failed|failure|rejected|declined|unsuccessful|could not be completed|unable to process|not successful)\b/;
+    const knownLookupFailure = lookupFailurePattern.test(failureMessage);
+    const explicitFailure = nestedFailure || knownLookupFailure ||
+      (providerStatus === 'error' || providerStatus === 'failed' || data.success === false || Boolean(data.error_code)) ||
+      (response.status >= 400 && response.status < 500);
+    console.info('[techhub] slip response', JSON.stringify({ endpoint: path, http_status: response.status, duration_ms: Date.now() - startedAt, outcome: explicitFailure ? 'failed' : isSuccess ? 'success' : 'unconfirmed' }));
+
+    // A few provider responses mark the envelope successful while the nested
+    // lookup message says no record was found and echoes the submitted ID.
+    // Treat that as a miss so fallback providers can try their own dataset.
+    if (knownLookupFailure) {
+      return { ok: false, message: providerMessages.find((message) => lookupFailurePattern.test(message.toLowerCase())) ?? 'The provider returned an unsuccessful verification response.', raw: data };
+    }
 
     // An explicit provider success is authoritative even if its web server
     // returned an unusual HTTP status after completing the lookup.

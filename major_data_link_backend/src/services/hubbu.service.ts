@@ -15,6 +15,14 @@ type HubbuResponse = Json & { __httpStatus: number; __rawBody: string; __jsonVal
 const record = (value: unknown): Json => value && typeof value === 'object' && !Array.isArray(value) ? value as Json : {};
 const nonEmpty = (value: unknown): value is string => typeof value === 'string' && value.trim().length > 0;
 
+function apiKey() {
+  return env.HUBBU_API_KEY?.trim().replace(/^[\"']+|[\"']+$/g, '').trim() || undefined;
+}
+
+export function hubbuIsConfigured() {
+  return Boolean(apiKey());
+}
+
 function canonical(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(canonical);
   if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value as Json).sort(([a], [b]) => a.localeCompare(b)).map(([key, item]) => [key, canonical(item)]));
@@ -88,7 +96,11 @@ function successState(raw: HubbuResponse): 'success' | 'failure' | 'pending' | '
   if (['failed', 'failure', 'error', 'rejected', 'declined'].includes(normalized)) return 'failure';
   if (firstValue(layers, ['success']) === true) return 'success';
   if (firstValue(layers, ['success']) === false) return 'failure';
-  if (firstValue(layers, ['code']) === 'OK') return 'success';
+  const code = firstValue(layers, ['code', 'response_code', 'responseCode']);
+  if (typeof code === 'string' && ['OK', '00', '0', '200'].includes(code.trim().toUpperCase())) return 'success';
+  const responseText = layers.flatMap((layer) => ['message', 'detail', 'error_description', 'error'].map((key) => layer[key]))
+    .filter((value): value is string => typeof value === 'string' && value.trim().length > 0).join(' ').toLowerCase();
+  if (/no\s+(?:record|data|match)\s+(?:was\s+)?found|(?:nin|bvn|record|data)\s+(?:was\s+)?not\s+found|insufficient\s+(?:(?:account|wallet)\s+)?balance|low\s+balance|balance\s+too\s+low|\b(?:failed|failure|error|rejected|declined|unsuccessful)\b/.test(responseText)) return 'failure';
   if (raw.__httpStatus >= 500 || raw.__httpStatus === 0) return 'unknown';
   return raw.__httpStatus >= 200 && raw.__httpStatus < 300 ? 'unknown' : 'failure';
 }
@@ -99,18 +111,20 @@ function safeMessage(raw: HubbuResponse, fallback: string) {
 }
 
 async function request(path: string, body?: Json): Promise<HubbuResponse> {
-  if (!env.HUBBU_API_KEY) throw new ApiError(503, 'Hubbu provider is not configured.', 'PROVIDER_NOT_CONFIGURED');
+  const key = apiKey();
+  if (!key) throw new ApiError(503, 'Hubbu provider is not configured.', 'PROVIDER_NOT_CONFIGURED');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
   let response: Response;
   try {
     response = await fetch(new URL(path, env.HUBBU_BASE_URL.endsWith('/') ? env.HUBBU_BASE_URL : `${env.HUBBU_BASE_URL}/`), {
       method: body ? 'POST' : 'GET',
-      headers: { 'X-API-KEY': env.HUBBU_API_KEY, ...(body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' }) },
+      headers: { 'X-API-KEY': key, ...(body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' }) },
       ...(body ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: 'error'
     });
   } catch (error) {
     clearTimeout(timer);
+    console.warn('[hubbu] request ended before a response', JSON.stringify({ path, error_name: error instanceof Error ? error.name : 'UnknownError' }));
     // A timeout or socket reset does not prove Hubbu failed to receive the
     // request. Callers keep the wallet debit pending for reconciliation.
     throw new ApiError(502, error instanceof Error && error.name === 'AbortError' ? 'Hubbu response timed out; request outcome is unknown.' : 'Hubbu connection ended before a response; request outcome is unknown.', 'HUBBU_OUTCOME_UNKNOWN');
@@ -129,6 +143,7 @@ async function request(path: string, body?: Json): Promise<HubbuResponse> {
       __rawBody: rawBody.slice(0, MAX_PDF_BYTES),
       __jsonValid: jsonValid
     };
+    console.info('[hubbu] API response', JSON.stringify({ path, http_status: response.status, json_valid: jsonValid, provider_state: successState(envelope), response_keys: Object.keys(parsedRecord) }));
     return envelope;
   } finally { clearTimeout(timer); }
 }

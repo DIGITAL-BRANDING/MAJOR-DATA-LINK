@@ -6,7 +6,7 @@ import { getVerificationPrice, type IpeClearanceType, type VerificationServiceKe
 import { techhubService, type TechhubBvnTier, type TechhubSlipTier } from './techhub.service.js';
 import { franceverifiedSlipAdapter } from './franceverified-slip-adapter.service.js';
 import { abjikTechService, abjikTicketService } from './abjiktech.service.js';
-import { hubbuService } from './hubbu.service.js';
+import { hubbuIsConfigured, hubbuService } from './hubbu.service.js';
 import { monnifyVerificationService } from './monnify-verification.service.js';
 import { submitNinValidationFV, checkNinValidationFV } from './franceverified-nin-validation-adapter.service.js';
 import { checkIpeClearanceFV, submitIpeClearanceFV } from './franceverified-ipe-adapter.service.js';
@@ -327,7 +327,10 @@ export async function purchasePartnerSlip(params: {
     .filter((provider) => provider !== primaryProvider && Boolean(params.callByProvider[provider])
       && (provider !== 'abjiktech' || Boolean(env.ABJIKTECH_API_KEY))
       && (provider !== 'franceverified' || Boolean(env.FRANCEVERIFIED_API_KEY))
-      && (provider !== 'hubbu' || Boolean(env.HUBBU_API_KEY)));
+      && (provider !== 'hubbu' || hubbuIsConfigured()));
+  if (params.fallbackProviders?.includes('hubbu') && !hubbuIsConfigured()) {
+    console.warn('[partner-verification] Hubbu fallback skipped because HUBBU_API_KEY is not configured', JSON.stringify({ service: params.service }));
+  }
   const fallbackServiceFor = (provider: Exclude<VerificationProvider, 'manual'>) =>
     provider === 'techhub'
       ? params.fallbackService ?? techhubFallbackServices[params.service] ?? params.service
@@ -567,11 +570,12 @@ export const partnerVerification = {
       operational: { mode: 'by_nin', tier, version }, pii: { nin }, idempotencyKey,
       background,
       providerOverride: 'techhub',
-      fallbackProviders: ['abjiktech', 'franceverified'] as const,
+      fallbackProviders: ['abjiktech', 'hubbu', 'franceverified'] as const,
       ...(version === 'v2' ? { fallbackService: v1Services[tier] } : {}),
       callByProvider: {
         techhub: () => techhubService.ninByNin(nin, tier),
         abjiktech: () => abjikTechService.ninByNin(nin, tier),
+        hubbu: () => hubbuService.verifyNin({ method: 'nin', nin, slip_type: tier }),
         franceverified: () => franceverifiedSlipAdapter.ninByNin(nin, tier === 'premium' ? 'premium' : undefined),
         monnify: () => monnifyVerificationService.ninByNin(nin, tier)
       }
@@ -594,7 +598,7 @@ export const partnerVerification = {
       // v4 Hubbu). The managed tile (no version) follows the admin's configured provider.
       ...(version ? { providerOverride: PARTNER_PHONE_VERSION_PROVIDER[version] } : {}),
       fallbackOnPending: true,
-      fallbackProviders: ['abjiktech', 'franceverified', 'hubbu'],
+      fallbackProviders: ['abjiktech', 'hubbu', 'franceverified'],
       ...(fallbackService ? { fallbackService } : {}),
       callByProvider: {
         techhub: () => techhubService.ninByPhone(phone, tier),
@@ -615,26 +619,26 @@ export const partnerVerification = {
   ninPersonalInfo: (partnerId: string, nin: string, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: 'NIN_PERSONAL_INFO_SLIP', type: TransactionType.NIN_VERIFICATION,
     description: 'NIN personal information slip by NIN', operational: { mode: 'by_nin', tier: 'personal' }, pii: { nin }, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'franceverified'],
-    callByProvider: { techhub: () => techhubService.ninPersonalInfoByNin(nin), abjiktech: () => abjikTechService.ninByNin(nin, 'regular', true), franceverified: () => franceverifiedSlipAdapter.ninByNin(nin, undefined, true), monnify: () => monnifyVerificationService.ninPersonalInfoByNin(nin) }
+    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'hubbu', 'franceverified'],
+    callByProvider: { techhub: () => techhubService.ninPersonalInfoByNin(nin), abjiktech: () => abjikTechService.ninByNin(nin, 'regular', true), hubbu: () => hubbuService.verifyNin({ method: 'nin', nin, slip_type: 'standard' }), franceverified: () => franceverifiedSlipAdapter.ninByNin(nin, undefined, true), monnify: () => monnifyVerificationService.ninPersonalInfoByNin(nin) }
   }),
   ninPersonalInfoByPhone: (partnerId: string, phone: string, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: 'NIN_PHONE_PERSONAL_INFO_SLIP', type: TransactionType.NIN_VERIFICATION,
     description: 'NIN personal information slip by phone', operational: { mode: 'by_phone', tier: 'personal' }, pii: { phone }, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'franceverified', 'hubbu'],
-    callByProvider: { techhub: () => techhubService.ninPersonalInfoByPhone(phone), abjiktech: () => abjikTechService.ninByPhone(phone, 'regular', true), franceverified: () => franceverifiedSlipAdapter.ninByPhone(phone, undefined, true), hubbu: () => hubbuService.verifyNin({ method: 'phone', phone, slip_type: 'standard' }) }
+    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'hubbu', 'franceverified'],
+    callByProvider: { techhub: () => techhubService.ninPersonalInfoByPhone(phone), abjiktech: () => abjikTechService.ninByPhone(phone, 'regular', true), hubbu: () => hubbuService.verifyNin({ method: 'phone', phone, slip_type: 'standard' }), franceverified: () => franceverifiedSlipAdapter.ninByPhone(phone, undefined, true) }
   }),
   ninByDemographic: (partnerId: string, values: { firstname: string; lastname: string; dob: string; gender?: string }, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: 'NIN_DEMOGRAPHIC', type: TransactionType.NIN_VERIFICATION,
     description: 'NIN slip by demographic details', operational: { mode: 'by_demographic' }, pii: values, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'franceverified'],
-    callByProvider: { techhub: () => techhubService.ninByDemographic(values), abjiktech: () => abjikTechService.ninByDemographic(values), franceverified: () => franceverifiedSlipAdapter.ninByDemographic(values) }
+    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'hubbu', 'franceverified'],
+    callByProvider: { techhub: () => techhubService.ninByDemographic(values), abjiktech: () => abjikTechService.ninByDemographic(values), hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: values.firstname, last_name: values.lastname, dob: values.dob, gender: values.gender }), franceverified: () => franceverifiedSlipAdapter.ninByDemographic(values) }
   }),
   bvnSlip: (partnerId: string, bvn: string, tier: TechhubBvnTier, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: ({ premium: 'BVN_SLIP_PREMIUM', standard: 'BVN_SLIP_STANDARD' } as const)[tier], type: TransactionType.BVN_VERIFICATION,
     description: `BVN slip (${tier})`, operational: { tier }, pii: { bvn }, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'franceverified'],
-    callByProvider: { techhub: () => techhubService.bvnSlip(bvn, tier), abjiktech: () => abjikTechService.bvnSlip(bvn, tier), franceverified: () => franceverifiedSlipAdapter.bvnSlip(bvn, tier) }
+    providerOverride: 'techhub', fallbackProviders: ['abjiktech', 'hubbu', 'franceverified'],
+    callByProvider: { techhub: () => techhubService.bvnSlip(bvn, tier), abjiktech: () => abjikTechService.bvnSlip(bvn, tier), hubbu: () => hubbuService.verifyBvn(bvn, tier), franceverified: () => franceverifiedSlipAdapter.bvnSlip(bvn, tier) }
   }),
   submitNinValidation: (partnerId: string, nin: string, validationType: string | undefined, idempotencyKey: string) => {
     const services: Record<string, VerificationServiceKey> = { nin_validation: 'NIN_VALIDATION_GENERAL', no_record: 'NIN_VALIDATION_NO_RECORD', sim: 'NIN_VALIDATION_SIM', bank_validation: 'NIN_VALIDATION_BANK', update_records: 'NIN_VALIDATION_UPDATE_RECORDS', modification: 'NIN_VALIDATION_MODIFICATION', photo_error: 'NIN_VALIDATION_PHOTO_ERROR', 'v.nin_validation': 'NIN_VALIDATION_VNIN' };
