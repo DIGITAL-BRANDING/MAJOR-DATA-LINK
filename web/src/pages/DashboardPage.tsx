@@ -163,7 +163,7 @@ export default function DashboardPage() {
     .filter((service) => !service.group || !GROUPS_WITH_OWN_PAGE.includes(service.group))
     .slice()
     .sort((a, b) => {
-      const order = ['Buy Data', 'Buy Airtime', 'NIN Services', 'BVN Services', 'CAC Services', 'TIN Services'];
+      const order = ['Buy Data', 'Buy Airtime', 'NIN Services', 'BVN Services', 'CAC Services', 'TIN Services', 'Other Verifications'];
       const aIndex = order.indexOf(a.label);
       const bIndex = order.indexOf(b.label);
       return (aIndex === -1 ? order.length : aIndex) - (bIndex === -1 ? order.length : bIndex);

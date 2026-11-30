@@ -25,13 +25,18 @@ import {
   Settings2,
   CarFront,
   CreditCard as BankCard,
+  Landmark,
+  SearchCheck,
   type LucideIcon,
 } from 'lucide-react';
 
 export type ServiceTint = 'gold' | 'bronze' | 'ember' | 'success' | 'ink';
 
 /** Service families shown as ONE dashboard tile that holds several services. */
-export type ServiceGroupId = 'nin' | 'bvn' | 'cac' | 'tin';
+export type ServiceGroupId = 'nin' | 'bvn' | 'cac' | 'tin' | 'other';
+
+/** Sections inside the Other Verifications page. */
+export type OtherVerificationCategoryId = 'personal-id' | 'vehicle' | 'bank' | 'electricity';
 
 export type ServiceItem = {
   label: string;
@@ -65,6 +70,8 @@ export type ServiceItem = {
   group?: ServiceGroupId;
   /** Marks the dashboard tile that stands for a whole group. */
   hub?: ServiceGroupId;
+  /** Section inside the Other Verifications page (only for `group: 'other'`). */
+  category?: OtherVerificationCategoryId;
 };
 
 // BVN Modification is really 8 field-types × 2 enrollment groups
@@ -106,15 +113,16 @@ export const SERVICES: ServiceItem[] = [
   { label: 'CAC Basic Premium', description: 'Run a premium CAC company verification.', icon: Briefcase, route: '/techhub-verification?service=cac_premium', tint: 'success', implemented: true, group: 'cac', statusKey: 'TECHHUB_DATA_CAC_PREMIUM' },
   { label: 'CAC Advanced', description: 'Run an advanced CAC verification with directors.', icon: Briefcase, route: '/techhub-verification?service=cac_advance', tint: 'success', implemented: true, group: 'cac', statusKey: 'TECHHUB_DATA_CAC_ADVANCE' },
   { label: 'SCUML Verification', description: 'Verify a company SCUML number.', icon: ShieldCheck, route: '/techhub-verification?service=scuml', tint: 'ink', implemented: true, group: 'cac', statusKey: 'TECHHUB_DATA_SCUML' },
-  { label: "Voter's Card (VIN)", description: 'Verify voter details using VIN and personal information.', icon: IdCard, route: '/techhub-verification?service=voters_card', tint: 'bronze', implemented: true, statusKey: 'TECHHUB_DATA_VOTERS_CARD' },
-  { label: "Driver's Licence", description: 'Verify a driver licence with the holder’s name.', icon: IdCard, route: '/techhub-verification?service=drivers_license', tint: 'gold', implemented: true, statusKey: 'TECHHUB_DATA_DRIVERS_LICENSE' },
-  { label: 'International Passport', description: 'Verify passport details using passport number, NIN and date of birth.', icon: IdCard, route: '/techhub-verification?service=passport', tint: 'bronze', implemented: true, statusKey: 'TECHHUB_DATA_PASSPORT' },
-  { label: 'Vehicle Plate Number', description: 'Verify vehicle details by plate number.', icon: CarFront, route: '/techhub-verification?service=plate_number', tint: 'gold', implemented: true, statusKey: 'TECHHUB_DATA_PLATE_NUMBER' },
-  { label: 'Vehicle Plate Advanced', description: 'Run an advanced vehicle plate lookup.', icon: CarFront, route: '/techhub-verification?service=plate_advance', tint: 'ember', implemented: true, statusKey: 'TECHHUB_DATA_PLATE_ADVANCE' },
-  { label: 'Vehicle Chassis / VIN', description: 'Verify a vehicle using chassis or VIN.', icon: CarFront, route: '/techhub-verification?service=vin_chassis', tint: 'ink', implemented: true, statusKey: 'TECHHUB_DATA_VIN_CHASSIS' },
-  { label: 'Bank Account Name', description: 'Verify the name linked to a bank account.', icon: BankCard, route: '/techhub-verification?service=bank_account', tint: 'success', implemented: true, statusKey: 'TECHHUB_DATA_BANK_ACCOUNT' },
-  { label: 'Bank Account Name Match', description: 'Compare a bank account name against a supplied name.', icon: BankCard, route: '/techhub-verification?service=bank_account_match', tint: 'success', implemented: true, statusKey: 'TECHHUB_DATA_BANK_ACCOUNT_MATCH' },
-  { label: 'Electricity Meter Address', description: 'Look up the address linked to an electricity meter.', icon: Zap, route: '/techhub-verification?service=meter_address', tint: 'gold', implemented: true, statusKey: 'TECHHUB_DATA_METER_ADDRESS' },
+  { label: 'Other Verifications', description: "Voter's card, driver's licence, passport, vehicle, bank account and electricity meter checks.", icon: SearchCheck, route: '/other-verifications', tint: 'gold', implemented: true, hub: 'other' },
+  { label: "Voter's Card (VIN)", description: 'Verify voter details using VIN and personal information.', icon: IdCard, route: '/techhub-verification?service=voters_card', tint: 'bronze', implemented: true, group: 'other', category: 'personal-id', statusKey: 'TECHHUB_DATA_VOTERS_CARD' },
+  { label: "Driver's Licence", description: 'Verify a driver licence with the holder’s name.', icon: IdCard, route: '/techhub-verification?service=drivers_license', tint: 'gold', implemented: true, group: 'other', category: 'personal-id', statusKey: 'TECHHUB_DATA_DRIVERS_LICENSE' },
+  { label: 'International Passport', description: 'Verify passport details using passport number, NIN and date of birth.', icon: IdCard, route: '/techhub-verification?service=passport', tint: 'bronze', implemented: true, group: 'other', category: 'personal-id', statusKey: 'TECHHUB_DATA_PASSPORT' },
+  { label: 'Vehicle Plate Number', description: 'Verify vehicle details by plate number.', icon: CarFront, route: '/techhub-verification?service=plate_number', tint: 'gold', implemented: true, group: 'other', category: 'vehicle', statusKey: 'TECHHUB_DATA_PLATE_NUMBER' },
+  { label: 'Vehicle Plate Advanced', description: 'Run an advanced vehicle plate lookup.', icon: CarFront, route: '/techhub-verification?service=plate_advance', tint: 'ember', implemented: true, group: 'other', category: 'vehicle', statusKey: 'TECHHUB_DATA_PLATE_ADVANCE' },
+  { label: 'Vehicle Chassis / VIN', description: 'Verify a vehicle using chassis or VIN.', icon: CarFront, route: '/techhub-verification?service=vin_chassis', tint: 'ink', implemented: true, group: 'other', category: 'vehicle', statusKey: 'TECHHUB_DATA_VIN_CHASSIS' },
+  { label: 'Bank Account Name', description: 'Verify the name linked to a bank account.', icon: BankCard, route: '/techhub-verification?service=bank_account', tint: 'success', implemented: true, group: 'other', category: 'bank', statusKey: 'TECHHUB_DATA_BANK_ACCOUNT' },
+  { label: 'Bank Account Name Match', description: 'Compare a bank account name against a supplied name.', icon: BankCard, route: '/techhub-verification?service=bank_account_match', tint: 'success', implemented: true, group: 'other', category: 'bank', statusKey: 'TECHHUB_DATA_BANK_ACCOUNT_MATCH' },
+  { label: 'Electricity Meter Address', description: 'Look up the address linked to an electricity meter.', icon: Zap, route: '/techhub-verification?service=meter_address', tint: 'gold', implemented: true, group: 'other', category: 'electricity', statusKey: 'TECHHUB_DATA_METER_ADDRESS' },
   { label: 'Newspaper Publication', description: 'Submit a newspaper publication request.', icon: Newspaper, route: '/newspaper', tint: 'gold', implemented: true, statusKey: 'NEWSPAPER_PUBLICATION' },
   { label: 'Demographic Search', description: 'Search NIN records using demographic details.', icon: Search, route: '/demo', tint: 'bronze', implemented: true, group: 'nin', statusKey: 'NIN_DEMOGRAPHIC' },
   { label: 'BVN Licence Creation', description: 'Create a BVN licence onboarding request.', icon: Fingerprint, route: '/bvn-license', tint: 'gold', implemented: true, group: 'bvn', statusKey: 'BVN_LICENSE_ONBOARDING' },
@@ -282,6 +290,13 @@ export type ServiceGroupMeta = {
 export const SERVICE_GROUPS: Record<ServiceGroupId, ServiceGroupMeta> = {
   nin: { label: 'NIN Services', route: '/nin-services', summary: 'Verification, Validation, IPE, Personalization and more', extraServices: 1 },
   bvn: { label: 'BVN Services', route: '/bvn-services', summary: 'Verification, Retrieval and Licence Creation', extraServices: 0 },
+  other: {
+    label: 'Other Verifications',
+    route: '/other-verifications',
+    summary: "Voter's card, Driver's licence, Passport, Vehicle, Bank and more",
+    extraServices: 0,
+    description: "Voter's card, driver's licence, passport, vehicle, bank account and electricity meter checks.",
+  },
   cac: {
     label: 'CAC Services',
     route: '/cac-services',
@@ -301,7 +316,7 @@ export const SERVICE_GROUPS: Record<ServiceGroupId, ServiceGroupMeta> = {
 };
 
 /** Groups whose services are shown inside their own page instead of as separate dashboard tiles. */
-export const GROUPS_WITH_OWN_PAGE: ServiceGroupId[] = ['cac', 'tin'];
+export const GROUPS_WITH_OWN_PAGE: ServiceGroupId[] = ['cac', 'tin', 'other'];
 
 /** Services that count as available right now (built and not switched off by an admin). */
 export function activeServicesIn(group: ServiceGroupId, inactiveKeys: Set<string> | null): ServiceItem[] {
@@ -311,3 +326,10 @@ export function activeServicesIn(group: ServiceGroupId, inactiveKeys: Set<string
 export function activeServiceCount(group: ServiceGroupId, inactiveKeys: Set<string> | null): number {
   return activeServicesIn(group, inactiveKeys).length + SERVICE_GROUPS[group].extraServices;
 }
+
+export const OTHER_VERIFICATION_CATEGORIES: { id: OtherVerificationCategoryId; label: string; icon: LucideIcon; tint: ServiceTint }[] = [
+  { id: 'personal-id', label: 'Personal ID', icon: IdCard, tint: 'bronze' },
+  { id: 'vehicle', label: 'Vehicle', icon: CarFront, tint: 'ember' },
+  { id: 'bank', label: 'Bank', icon: Landmark, tint: 'success' },
+  { id: 'electricity', label: 'Electricity', icon: Zap, tint: 'gold' },
+];
