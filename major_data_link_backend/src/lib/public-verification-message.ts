@@ -3,7 +3,13 @@
  * customer UI. Keep raw provider responses in server logs / encrypted records,
  * never in the message returned to a customer.
  */
+import { scrubProviderBrand } from './provider-brand.js';
+
 export function publicVerificationMessage(value: unknown, fallback: string) {
+  return scrubProviderBrand(publicVerificationMessageRaw(value, fallback));
+}
+
+function publicVerificationMessageRaw(value: unknown, fallback: string) {
   const message = typeof value === 'string' ? value.trim() : '';
   if (!message) return fallback;
 

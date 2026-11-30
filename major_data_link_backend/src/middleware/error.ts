@@ -1,4 +1,5 @@
 import type { NextFunction, Request, Response } from 'express';
+import { scrubProviderBrand } from '../lib/provider-brand.js';
 
 export class ApiError extends Error {
   constructor(
@@ -42,7 +43,7 @@ export function errorHandler(
   if (error instanceof ApiError) {
     return res.status(error.statusCode).json({
       status: false,
-      message: error.message,
+      message: scrubProviderBrand(error.message),
       code: error.code
     });
   }

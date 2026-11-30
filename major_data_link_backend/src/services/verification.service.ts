@@ -475,7 +475,7 @@ export async function submitTechhubDataVerification(params: {
     throw new ApiError(400, 'Company type must be RC, BN, IT, LP or LLP.', 'INVALID_VERIFICATION_FIELD');
   }
   const price = await getVerificationPrice(definition.key);
-  if (price.provider !== 'techhub') throw new ApiError(503, 'This verification is not currently routed to Techhub.', 'PROVIDER_NOT_CONFIGURED');
+  if (price.provider !== 'techhub') throw new ApiError(503, 'This verification is temporarily unavailable. Please try again later.', 'PROVIDER_NOT_CONFIGURED');
   const description = price.label;
   const debit = await debitWallet({
     userId: params.userId,
@@ -1239,7 +1239,7 @@ export function purchaseNinVerificationV1(params: { userId: string; nin: string;
     userId: params.userId,
     service: NIN_VERIFICATION_V1_SERVICE_BY_TIER[params.tier],
     transactionType: TransactionType.NIN_VERIFICATION,
-    description: `NIN Verification (V1 - Techhub, ${params.tier})`,
+    description: `NIN Verification (V1, ${params.tier})`,
     operational: { mode: 'by_nin', tier: params.tier },
     pii: { nin: params.nin },
     idempotencyKey: params.idempotencyKey,
@@ -1260,7 +1260,7 @@ export function purchaseNinVerificationV2(params: { userId: string; nin: string;
     userId: params.userId,
     service: NIN_VERIFICATION_V2_SERVICE_BY_TIER[params.tier],
     transactionType: TransactionType.NIN_VERIFICATION,
-    description: `NIN Verification (V2 - AbjikTech, ${params.tier})`,
+    description: `NIN Verification (V2, ${params.tier})`,
     operational: { mode: 'by_nin', tier: params.tier },
     pii: { nin: params.nin },
     idempotencyKey: params.idempotencyKey,
@@ -1277,7 +1277,7 @@ export function purchaseNinVerificationV3(params: { userId: string; nin: string;
   return purchaseSlip({
     userId: params.userId, service: NIN_VERIFICATION_V3_SERVICE_BY_TIER[params.tier],
     transactionType: TransactionType.NIN_VERIFICATION,
-    description: `NIN Verification (V3 - FranceVerified, ${params.tier})`,
+    description: `NIN Verification (V3, ${params.tier})`,
     operational: { mode: 'by_nin', tier: params.tier }, pii: { nin: params.nin }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'franceverified',
     callByProvider: { franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal') }
@@ -1289,7 +1289,7 @@ export function purchaseNinVerificationV4(params: { userId: string; nin: string;
   return purchaseSlip({
     userId: params.userId, service: NIN_VERIFICATION_V4_SERVICE_BY_TIER[params.tier],
     transactionType: TransactionType.NIN_VERIFICATION,
-    description: `NIN Verification (V4 - Hubbu, ${params.tier})`,
+    description: `NIN Verification (V4, ${params.tier})`,
     operational: { mode: 'by_nin', tier: params.tier }, pii: { nin: params.nin }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'hubbu',
     callByProvider: { hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier }) }
@@ -1480,7 +1480,7 @@ export function purchaseNinByDemographicV1(params: { userId: string; firstname: 
     userId: params.userId,
     service: 'NIN_DEMOGRAPHIC_V1',
     transactionType: TransactionType.NIN_VERIFICATION,
-    description: 'NIN slip by demographic details (V1 - Techhub)',
+    description: 'NIN slip by demographic details (V1)',
     operational: { mode: 'by_demographic' },
     pii: { firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender },
     idempotencyKey: params.idempotencyKey,
@@ -1503,7 +1503,7 @@ export function purchaseNinByDemographicV2(params: { userId: string; firstname: 
     userId: params.userId,
     service: 'NIN_DEMOGRAPHIC_V2',
     transactionType: TransactionType.NIN_VERIFICATION,
-    description: 'NIN slip by demographic details (V2 - AbjikTech)',
+    description: 'NIN slip by demographic details (V2)',
     operational: { mode: 'by_demographic' },
     pii: { firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender },
     idempotencyKey: params.idempotencyKey,
@@ -1518,7 +1518,7 @@ export function purchaseNinByDemographicV2(params: { userId: string; firstname: 
 export function purchaseNinByDemographicV3(params: { userId: string; firstname: string; lastname: string; dob: string; gender?: string } & SlipRequestOptions) {
   return purchaseSlip({
     userId: params.userId, service: 'NIN_DEMOGRAPHIC_V3', transactionType: TransactionType.NIN_VERIFICATION,
-    description: 'NIN slip by demographic details (V3 - FranceVerified)', operational: { mode: 'by_demographic' },
+    description: 'NIN slip by demographic details (V3)', operational: { mode: 'by_demographic' },
     pii: { firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'franceverified',
     callByProvider: { franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }) }
@@ -1528,7 +1528,7 @@ export function purchaseNinByDemographicV3(params: { userId: string; firstname: 
 export function purchaseNinByDemographicV4(params: { userId: string; firstname: string; lastname: string; dob: string; gender?: string } & SlipRequestOptions) {
   return purchaseSlip({
     userId: params.userId, service: 'NIN_DEMOGRAPHIC_V4', transactionType: TransactionType.NIN_VERIFICATION,
-    description: 'NIN slip by demographic details (V4 - Hubbu)', operational: { mode: 'by_demographic' },
+    description: 'NIN slip by demographic details (V4)', operational: { mode: 'by_demographic' },
     pii: { firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'hubbu',
     callByProvider: { hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender }) }

@@ -17,7 +17,7 @@ import PrivacyRedirect from './pages/PrivacyRedirect';
 import ResultPinPage from './pages/ResultPinPage';
 import ResultCheckersPage from './pages/ResultCheckersPage';
 import VerificationPage from './pages/VerificationPage';
-import TechhubDataVerifyPage from './pages/TechhubDataVerifyPage';
+import DataVerificationPage from './pages/DataVerificationPage';
 import NinModificationPage from './pages/NinModificationPage';
 import BvnCrmPage from './pages/BvnCrmPage';
 import VerifyAccountPage from './pages/VerifyAccountPage';
@@ -69,6 +69,11 @@ function ProtectedRoute({ children }: { children: ReactNode }) {
   return <>{children}</>;
 }
 
+function LegacyVerificationRedirect() {
+  const location = useLocation();
+  return <Navigate to={`/data-verification${location.search}`} replace />;
+}
+
 export default function App() {
   return (
     <BrowserRouter>
@@ -94,7 +99,9 @@ export default function App() {
           <Route path="/bvn-ret" element={<ProtectedRoute><VerificationPage mode="bvn" initialService="retrieval" /></ProtectedRoute>} />
           <Route path="/delink" element={<ProtectedRoute><VerificationPage mode="nin" initialService="delinking" /></ProtectedRoute>} />
           <Route path="/demo" element={<ProtectedRoute><VerificationPage mode="nin" initialService="demographic" /></ProtectedRoute>} />
-          <Route path="/techhub-verification" element={<ProtectedRoute><TechhubDataVerifyPage /></ProtectedRoute>} />
+          <Route path="/data-verification" element={<ProtectedRoute><DataVerificationPage /></ProtectedRoute>} />
+          {/* Old address (it showed an upstream provider's name in the URL). Keep it working for bookmarks and old links, but replace it in the address bar. */}
+          <Route path="/techhub-verification" element={<LegacyVerificationRedirect />} />
           <Route path="/cac" element={<ProtectedRoute><CacServicesPage /></ProtectedRoute>} />
           <Route path="/cac-services" element={<ProtectedRoute><ServiceGroupPage group="cac" /></ProtectedRoute>} />
           <Route path="/tin-services" element={<ProtectedRoute><ServiceGroupPage group="tin" /></ProtectedRoute>} />

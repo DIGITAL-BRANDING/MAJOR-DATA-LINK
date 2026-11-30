@@ -21,6 +21,7 @@ import { customerAppCspDirectives } from './config/csp.js';
 import rateLimit from 'express-rate-limit';
 import { env } from './config/env.js';
 import { errorHandler } from './middleware/error.js';
+import { brandScrub } from './middleware/brand-scrub.js';
 import { createAdminCsrfGuard } from './middleware/admin-csrf.js';
 import { adminApiRoutes } from './routes/admin-api.routes.js';
 import { authRoutes } from './routes/auth.routes.js';
@@ -173,6 +174,9 @@ export function createApp() {
   });
 
   // Webhook signatures cover raw bytes, so parse these before express.json().
+  // Customers must not see which providers we use: scrub provider names from all customer-facing JSON.
+  app.use('/api', brandScrub);
+
   app.use('/api/webhooks', express.raw({ type: '*/*' }), webhookRoutes);
 
   // CAC submissions can include multiple base64 documents and need a larger limit.

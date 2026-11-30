@@ -78,7 +78,7 @@ function fields(data: NonNullable<MonnifyEnvelope['responseBody']>): IdentitySli
 async function renderReport(data: NonNullable<MonnifyEnvelope['responseBody']>, tier: TechhubSlipTier | 'personal') {
   const issuedAt = new Date();
   const reportFields = fields(data);
-  const subtitle = 'K-Tech generated verification report • Monnify data';
+  const subtitle = 'K-Tech generated verification report';
   if (tier === 'personal') {
     return renderPersonalInformationSlipPdf({ title: 'NIN Slip', subtitle, fields: reportFields, issuedAt });
   }

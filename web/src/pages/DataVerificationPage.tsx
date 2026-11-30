@@ -31,7 +31,7 @@ const PRODUCTS: Product[] = [
 
 type Price = { service: string; unitPrice: number; isActive: boolean };
 
-export default function TechhubDataVerifyPage() {
+export default function DataVerificationPage() {
   const [query] = useSearchParams();
   const product = PRODUCTS.find((item) => item.code === query.get('service')) ?? PRODUCTS[0];
   const [values, setValues] = useState<Record<string, string>>({});
@@ -77,7 +77,7 @@ export default function TechhubDataVerifyPage() {
       <Link to="/dashboard" className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-600"><ArrowLeft size={16}/>Dashboard</Link>
       <section className="rounded-2xl border border-parchment-line bg-white p-5 shadow-sm sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div><div className="mb-2 flex items-center gap-2 text-sky-700"><SearchCheck size={22}/><span className="text-xs font-bold uppercase tracking-wide">Techhub verification</span></div><h1 className="font-display text-2xl font-bold text-ink">{product.label}</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">Enter the required information to run a secure lookup. Your wallet is charged only when the provider finds a record.</p></div>
+          <div><div className="mb-2 flex items-center gap-2 text-sky-700"><SearchCheck size={22}/><span className="text-xs font-bold uppercase tracking-wide">K-TECH verification</span></div><h1 className="font-display text-2xl font-bold text-ink">{product.label}</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">Enter the required information to run a secure lookup. Your wallet is charged only when the provider finds a record.</p></div>
           <div className="rounded-xl bg-sky-50 px-4 py-3 text-sm font-bold text-sky-900">{price ? `₦${price.unitPrice.toLocaleString()}` : 'Loading price…'}</div>
         </div>
         <form className="mt-7 grid gap-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); setShowPin(true); }}>

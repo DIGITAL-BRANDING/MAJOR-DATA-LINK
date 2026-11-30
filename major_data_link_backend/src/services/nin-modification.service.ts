@@ -276,7 +276,7 @@ export function renderModificationPdf(params: {
 
     doc.moveDown(1.5);
     doc.fontSize(8).fillColor('#888').text(
-      'This is a submission record only, not a NIMC-issued document. Processed manually against techhubltd.co until API integration is available.',
+      'This is a submission record only, not a NIMC-issued document. Processed manually by the K-TECH team until API integration is available.',
       { align: 'left' }
     );
 
