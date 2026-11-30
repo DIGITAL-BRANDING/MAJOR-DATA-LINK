@@ -34,6 +34,8 @@ import {
   submitBvnRetrieval,
   submitDelinking,
   submitIpeClearance,
+  submitTechhubDataVerification,
+  type TechhubDataVerifyCode,
   submitNinValidation,
   submitPersonalization
 } from '../services/verification.service.js';
@@ -354,6 +356,29 @@ verificationRoutes.post('/nin/by-nin', async (req, res) => {
     background: wantsBackground(req)
   });
   res.json(slipResponse(result));
+});
+
+const techhubDataVerifyCode = z.enum([
+  'tin', 'tin_by_nin', 'tin_by_phone', 'tin_by_cac', 'tcc', 'business_tax',
+  'cac_basic', 'cac_premium', 'cac_advance', 'scuml', 'voters_card', 'drivers_license',
+  'passport', 'plate_number', 'plate_advance', 'vin_chassis', 'bank_account',
+  'bank_account_match', 'meter_address'
+]);
+
+verificationRoutes.post('/data-verify', async (req, res) => {
+  const body = z.object({
+    service: techhubDataVerifyCode,
+    fields: z.record(z.string().trim().max(300)),
+    ...pinField
+  }).parse(req.body);
+  await requirePinConfirmation(req.user!.id, body.pin);
+  const result = await submitTechhubDataVerification({
+    userId: req.user!.id,
+    service: body.service as TechhubDataVerifyCode,
+    fields: body.fields,
+    idempotencyKey: idempotencyKeyFrom(req)
+  });
+  res.status(result.processing ? 202 : 200).json({ status: true, message: result.message, data: result });
 });
 
 // "NIN Verification V1"/"V2" - user-picked provider (Techhub vs

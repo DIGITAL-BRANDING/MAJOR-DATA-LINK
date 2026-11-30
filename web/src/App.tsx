@@ -15,6 +15,7 @@ import PrivacyRedirect from './pages/PrivacyRedirect';
 import ResultPinPage from './pages/ResultPinPage';
 import ResultCheckersPage from './pages/ResultCheckersPage';
 import VerificationPage from './pages/VerificationPage';
+import TechhubDataVerifyPage from './pages/TechhubDataVerifyPage';
 import NinModificationPage from './pages/NinModificationPage';
 import BvnCrmPage from './pages/BvnCrmPage';
 import VerifyAccountPage from './pages/VerifyAccountPage';
@@ -91,6 +92,7 @@ export default function App() {
           <Route path="/bvn-ret" element={<ProtectedRoute><VerificationPage mode="bvn" initialService="retrieval" /></ProtectedRoute>} />
           <Route path="/delink" element={<ProtectedRoute><VerificationPage mode="nin" initialService="delinking" /></ProtectedRoute>} />
           <Route path="/demo" element={<ProtectedRoute><VerificationPage mode="nin" initialService="demographic" /></ProtectedRoute>} />
+          <Route path="/techhub-verification" element={<ProtectedRoute><TechhubDataVerifyPage /></ProtectedRoute>} />
           <Route path="/cac" element={<ProtectedRoute><CacServicesPage /></ProtectedRoute>} />
           <Route path="/verifications" element={<ProtectedRoute><ServiceHistoryPage /></ProtectedRoute>} />
           <Route path="/bvn-modification" element={<ProtectedRoute><BvnModificationPage /></ProtectedRoute>} />

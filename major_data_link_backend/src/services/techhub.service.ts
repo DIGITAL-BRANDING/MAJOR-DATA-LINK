@@ -96,6 +96,14 @@ export type TechhubSlipResult = {
   raw: unknown;
 };
 
+export type TechhubDataVerifyResult = {
+  ok: boolean;
+  message: string;
+  responseCode?: string;
+  data?: Record<string, unknown>;
+  raw: unknown;
+};
+
 function asRecord(value: unknown): Record<string, unknown> | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? (value as Record<string, unknown>)
@@ -291,6 +299,31 @@ export class TechhubService {
       throw new ApiError(500, 'Techhub API key is not configured', 'TECHHUB_NOT_CONFIGURED');
     }
     return key;
+  }
+
+  /** Techhub's shared TIN/CAC/ID/vehicle/bank verification endpoint. */
+  async dataVerify(serviceCode: string, fields: Record<string, string>): Promise<TechhubDataVerifyResult> {
+    const response = await fetch(`${this.baseUrl()}/dataverify.php`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+      body: JSON.stringify({ api_key: this.apiKey('nin'), service: serviceCode, ...fields }),
+      signal: AbortSignal.timeout(TECHHUB_REQUEST_TIMEOUT_MS)
+    });
+    let raw: unknown;
+    try { raw = await response.json(); } catch { raw = null; }
+    const record = asRecord(raw);
+    const code = typeof record?.response_code === 'string' ? record.response_code : undefined;
+    const message = typeof record?.message === 'string' && record.message.trim()
+      ? record.message.trim()
+      : response.ok ? 'The provider could not complete this verification.' : `Techhub returned HTTP ${response.status}.`;
+    const payload = asRecord(record?.data) ?? record;
+    return {
+      ok: response.ok && record?.success === true && (code === undefined || code === '00'),
+      message,
+      responseCode: code,
+      data: payload,
+      raw
+    };
   }
 
   // ---- Slip lookups (synchronous) ----

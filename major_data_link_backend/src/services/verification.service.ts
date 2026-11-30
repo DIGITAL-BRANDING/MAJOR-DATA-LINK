@@ -14,6 +14,7 @@ import {
   type TechhubBvnTier,
   type TechhubSlipResult,
   type TechhubSlipTier,
+  type TechhubDataVerifyResult,
   type TechhubAsyncSubmitResult,
   type TechhubAsyncStatusResult
 } from './techhub.service.js';
@@ -136,7 +137,12 @@ const SERVICE_KEYS = [
   'NIN_PHONE_SLIP_V3_PREMIUM', 'NIN_PHONE_SLIP_V3_STANDARD', 'NIN_PHONE_SLIP_V3_REGULAR', 'NIN_PHONE_SLIP_V3_PERSONAL',
   'NIN_PHONE_SLIP_V4_PREMIUM', 'NIN_PHONE_SLIP_V4_STANDARD', 'NIN_PHONE_SLIP_V4_REGULAR', 'NIN_PHONE_SLIP_V4_PERSONAL',
   'NIN_DEMOGRAPHIC_V1',
-  'NIN_DEMOGRAPHIC_V2', 'NIN_DEMOGRAPHIC_V3', 'NIN_DEMOGRAPHIC_V4'
+  'NIN_DEMOGRAPHIC_V2', 'NIN_DEMOGRAPHIC_V3', 'NIN_DEMOGRAPHIC_V4',
+  'TECHHUB_DATA_TIN', 'TECHHUB_DATA_TIN_BY_NIN', 'TECHHUB_DATA_TIN_BY_PHONE', 'TECHHUB_DATA_TIN_BY_CAC',
+  'TECHHUB_DATA_TCC', 'TECHHUB_DATA_BUSINESS_TAX', 'TECHHUB_DATA_CAC_BASIC', 'TECHHUB_DATA_CAC_PREMIUM',
+  'TECHHUB_DATA_CAC_ADVANCE', 'TECHHUB_DATA_SCUML', 'TECHHUB_DATA_VOTERS_CARD', 'TECHHUB_DATA_DRIVERS_LICENSE',
+  'TECHHUB_DATA_PASSPORT', 'TECHHUB_DATA_PLATE_NUMBER', 'TECHHUB_DATA_PLATE_ADVANCE', 'TECHHUB_DATA_VIN_CHASSIS',
+  'TECHHUB_DATA_BANK_ACCOUNT', 'TECHHUB_DATA_BANK_ACCOUNT_MATCH', 'TECHHUB_DATA_METER_ADDRESS'
 ] as const;
 
 export type VerificationServiceKey = (typeof SERVICE_KEYS)[number];
@@ -256,7 +262,26 @@ const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; p
   NIN_DEMOGRAPHIC_V1: { label: 'NIN Slip V1 — by Demographic', price: 130, provider: 'techhub' },
   NIN_DEMOGRAPHIC_V2: { label: 'NIN Slip V2 — by Demographic', price: 130, provider: 'abjiktech' },
   NIN_DEMOGRAPHIC_V3: { label: 'NIN Slip V3 — by Demographic', price: 130, provider: 'franceverified' },
-  NIN_DEMOGRAPHIC_V4: { label: 'NIN Slip V4 — by Demographic', price: 130, provider: 'hubbu' }
+  NIN_DEMOGRAPHIC_V4: { label: 'NIN Slip V4 — by Demographic', price: 130, provider: 'hubbu' },
+  TECHHUB_DATA_TIN: { label: 'TIN Verification', price: 180, provider: 'techhub' },
+  TECHHUB_DATA_TIN_BY_NIN: { label: 'Get TIN with NIN', price: 180, provider: 'techhub' },
+  TECHHUB_DATA_TIN_BY_PHONE: { label: 'Get TIN with Phone Number', price: 180, provider: 'techhub' },
+  TECHHUB_DATA_TIN_BY_CAC: { label: 'Get TIN with CAC (RC) Number', price: 180, provider: 'techhub' },
+  TECHHUB_DATA_TCC: { label: 'Tax Clearance Certificate', price: 180, provider: 'techhub' },
+  TECHHUB_DATA_BUSINESS_TAX: { label: 'Business Tax Number', price: 180, provider: 'techhub' },
+  TECHHUB_DATA_CAC_BASIC: { label: 'CAC Basic', price: 150, provider: 'techhub' },
+  TECHHUB_DATA_CAC_PREMIUM: { label: 'CAC Basic Premium', price: 1080, provider: 'techhub' },
+  TECHHUB_DATA_CAC_ADVANCE: { label: 'CAC Advanced (with Directors)', price: 230, provider: 'techhub' },
+  TECHHUB_DATA_SCUML: { label: 'SCUML Verification', price: 110, provider: 'techhub' },
+  TECHHUB_DATA_VOTERS_CARD: { label: "Voter's Card (VIN)", price: 580, provider: 'techhub' },
+  TECHHUB_DATA_DRIVERS_LICENSE: { label: "Driver's Licence (FRSC)", price: 130, provider: 'techhub' },
+  TECHHUB_DATA_PASSPORT: { label: 'International Passport', price: 180, provider: 'techhub' },
+  TECHHUB_DATA_PLATE_NUMBER: { label: 'Vehicle Plate Number', price: 120, provider: 'techhub' },
+  TECHHUB_DATA_PLATE_ADVANCE: { label: 'Vehicle Plate Number (Advanced)', price: 140, provider: 'techhub' },
+  TECHHUB_DATA_VIN_CHASSIS: { label: 'Vehicle Chassis / VIN', price: 130, provider: 'techhub' },
+  TECHHUB_DATA_BANK_ACCOUNT: { label: 'Bank Account Name', price: 40, provider: 'techhub' },
+  TECHHUB_DATA_BANK_ACCOUNT_MATCH: { label: 'Bank Account Name Match', price: 40, provider: 'techhub' },
+  TECHHUB_DATA_METER_ADDRESS: { label: 'Electricity Meter Address', price: 280, provider: 'techhub' }
 };
 
 // Maps the validation_type string Techhub's API (and our own zod enum in
@@ -388,6 +413,132 @@ export async function listVerificationPricesForAdmin() {
     partner_selling_price: row.partnerSellingPriceKobo ? koboToNaira(row.partnerSellingPriceKobo) : null,
     is_active: row.isActive
   }));
+}
+
+const TECHHUB_DATA_VERIFY_SERVICES = {
+  tin: { key: 'TECHHUB_DATA_TIN', fields: ['number'] },
+  tin_by_nin: { key: 'TECHHUB_DATA_TIN_BY_NIN', fields: ['number'] },
+  tin_by_phone: { key: 'TECHHUB_DATA_TIN_BY_PHONE', fields: ['number'] },
+  tin_by_cac: { key: 'TECHHUB_DATA_TIN_BY_CAC', fields: ['number'] },
+  tcc: { key: 'TECHHUB_DATA_TCC', fields: ['tcc_number', 'tin_or_firs_id'] },
+  business_tax: { key: 'TECHHUB_DATA_BUSINESS_TAX', fields: ['tax_number'] },
+  cac_basic: { key: 'TECHHUB_DATA_CAC_BASIC', fields: ['rc_number', 'company_type'] },
+  cac_premium: { key: 'TECHHUB_DATA_CAC_PREMIUM', fields: ['rc_number', 'company_type'] },
+  cac_advance: { key: 'TECHHUB_DATA_CAC_ADVANCE', fields: ['rc_number', 'company_type'] },
+  scuml: { key: 'TECHHUB_DATA_SCUML', fields: ['company_number'] },
+  voters_card: { key: 'TECHHUB_DATA_VOTERS_CARD', fields: ['number', 'first_name', 'last_name', 'dob', 'state', 'lga'] },
+  drivers_license: { key: 'TECHHUB_DATA_DRIVERS_LICENSE', fields: ['number', 'first_name', 'last_name'] },
+  passport: { key: 'TECHHUB_DATA_PASSPORT', fields: ['number', 'nin', 'dob'] },
+  plate_number: { key: 'TECHHUB_DATA_PLATE_NUMBER', fields: ['vehicle_number'] },
+  plate_advance: { key: 'TECHHUB_DATA_PLATE_ADVANCE', fields: ['vehicle_number'] },
+  vin_chassis: { key: 'TECHHUB_DATA_VIN_CHASSIS', fields: ['vin'] },
+  bank_account: { key: 'TECHHUB_DATA_BANK_ACCOUNT', fields: ['number', 'bank_code'] },
+  bank_account_match: { key: 'TECHHUB_DATA_BANK_ACCOUNT_MATCH', fields: ['number', 'bank_code', 'customer_name'] },
+  meter_address: { key: 'TECHHUB_DATA_METER_ADDRESS', fields: ['meter_number', 'electricity_company'] }
+} as const satisfies Record<string, { key: VerificationServiceKey; fields: readonly string[] }>;
+
+export type TechhubDataVerifyCode = keyof typeof TECHHUB_DATA_VERIFY_SERVICES;
+export type TechhubDataVerifySubmission = {
+  reference: string;
+  transactionId: string;
+  service: TechhubDataVerifyCode;
+  message: string;
+  data?: Record<string, unknown>;
+  balanceAfter: number;
+  processing?: boolean;
+};
+
+/** Paid synchronous checks from Techhub's dataverify.php catalogue. */
+export async function submitTechhubDataVerification(params: {
+  userId: string;
+  service: TechhubDataVerifyCode;
+  fields: Record<string, string>;
+  idempotencyKey?: string;
+}): Promise<TechhubDataVerifySubmission> {
+  const definition = TECHHUB_DATA_VERIFY_SERVICES[params.service];
+  for (const field of definition.fields) {
+    if (typeof params.fields[field] !== 'string' || !params.fields[field].trim()) {
+      throw new ApiError(400, `Missing required field: ${field}`, 'INVALID_VERIFICATION_FIELD');
+    }
+  }
+  const fields = Object.fromEntries(definition.fields.map((field) => [field, params.fields[field].trim()]));
+  if (params.service === 'tin_by_nin' && !/^\d{11}$/.test(fields.number)) {
+    throw new ApiError(400, 'NIN must be exactly 11 digits.', 'INVALID_VERIFICATION_FIELD');
+  }
+  if (params.service === 'passport' && !/^\d{11}$/.test(fields.nin)) {
+    throw new ApiError(400, 'NIN must be exactly 11 digits.', 'INVALID_VERIFICATION_FIELD');
+  }
+  if (params.service === 'tin_by_phone' && !/^\d{11}$/.test(fields.number)) {
+    throw new ApiError(400, 'Phone number must be exactly 11 digits.', 'INVALID_VERIFICATION_FIELD');
+  }
+  if (['cac_basic', 'cac_premium', 'cac_advance'].includes(params.service) && !['RC', 'BN', 'IT', 'LP', 'LLP'].includes(fields.company_type.toUpperCase())) {
+    throw new ApiError(400, 'Company type must be RC, BN, IT, LP or LLP.', 'INVALID_VERIFICATION_FIELD');
+  }
+  const price = await getVerificationPrice(definition.key);
+  if (price.provider !== 'techhub') throw new ApiError(503, 'This verification is not currently routed to Techhub.', 'PROVIDER_NOT_CONFIGURED');
+  const description = price.label;
+  const debit = await debitWallet({
+    userId: params.userId,
+    amount: price.unitPrice,
+    type: TransactionType.IDENTITY_SERVICE_REQUEST,
+    description,
+    metadata: { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice, pii: sealPII({ fields }) } as Prisma.InputJsonValue,
+    idempotencyKey: params.idempotencyKey,
+    costKobo: price.providerCostKobo,
+    provider: 'techhub'
+  });
+  if (debit.reused) {
+    const metadata = debit.transaction.metadata as Record<string, unknown> | null;
+    const pii = openPII<{ fields?: Record<string, string>; result?: Record<string, unknown> }>(metadata?.pii);
+    if (debit.transaction.status === TransactionStatus.SUCCESS) return {
+      reference: debit.reference, transactionId: debit.transaction.id, service: params.service,
+      message: 'Verification completed successfully.', data: pii?.result, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo)
+    };
+    if (debit.transaction.status === TransactionStatus.PENDING) return {
+      reference: debit.reference, transactionId: debit.transaction.id, service: params.service,
+      message: 'The provider response is still being confirmed. Please do not submit this request again.',
+      balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo), processing: true
+    };
+    throw new ApiError(409, 'This request was already processed. Start a new request if you still need verification.', 'REQUEST_ALREADY_PROCESSED');
+  }
+
+  let result: TechhubDataVerifyResult;
+  try {
+    result = await timedVerificationCall(definition.key, 'lookup', () => techhubService.dataVerify(params.service, fields), {
+      provider: 'techhub', succeeded: (value) => value.ok
+    });
+  } catch (error) {
+    // A transport timeout can happen after an upstream accepted the request.
+    // Keep it pending for reconciliation instead of risking a duplicate debit.
+    const message = error instanceof Error ? error.message : 'Provider response could not be confirmed.';
+    await prisma.transaction.update({ where: { id: debit.transaction.id }, data: {
+      provider: 'techhub', providerRef: `DATA-RECONCILE-${debit.reference}`,
+      metadata: { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice, provider_outcome: 'unknown', pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, { provider_error: message }) } as Prisma.InputJsonValue
+    } });
+    await flagPendingReconciliation({ transactionId: debit.transaction.id, provider: 'techhub', providerRef: `DATA-RECONCILE-${debit.reference}`, providerMessage: message, rawStatus: { service: params.service } });
+    return { reference: debit.reference, transactionId: debit.transaction.id, service: params.service,
+      message: 'The provider response is delayed. Your request is being checked; please do not submit it again.',
+      balanceAfter: debit.balanceAfter, processing: true };
+  }
+
+  if (!result.ok) {
+    await prisma.transaction.update({ where: { id: debit.transaction.id }, data: {
+      status: TransactionStatus.FAILED, provider: 'techhub', providerRef: undefined,
+      metadata: { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice, provider_outcome: 'failed', provider_message: result.message,
+        pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, { provider_raw_response: result.raw }) } as Prisma.InputJsonValue
+    } });
+    await refundWallet({ transactionId: debit.transaction.id, userId: params.userId, reason: result.message });
+    throw new ApiError(422, `${result.message} Your payment has been refunded.`, 'VERIFICATION_NOT_FOUND');
+  }
+
+  const completedMetadata = { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice,
+    pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, { result: result.data, provider_raw_response: result.raw }) } as Prisma.InputJsonValue;
+  await prisma.transaction.update({ where: { id: debit.transaction.id }, data: { status: TransactionStatus.SUCCESS, provider: 'techhub', providerRef: undefined, metadata: completedMetadata } });
+  void recordProviderDebit({ provider: 'techhub', amountKobo: price.providerCostKobo, relatedTransactionId: debit.transaction.id, description }).catch((error) => {
+    console.error('[provider-ledger] failed to record Techhub data verification debit', debit.transaction.id, error);
+  });
+  return { reference: debit.reference, transactionId: debit.transaction.id, service: params.service,
+    message: result.message || 'Verification completed successfully.', data: result.data, balanceAfter: debit.balanceAfter };
 }
 
 // ── Slip lookups (synchronous) ──────────────────────────────────

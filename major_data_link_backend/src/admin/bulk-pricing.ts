@@ -116,7 +116,7 @@ export function registerBulkPricingRoutes(router: Router) {
       // small badge under each name.
       const manualServices = [
         ...resultPinPrices.map((s) => ({ ...s, group: 'Result Pin' })),
-        ...verificationPrices.map((s) => ({ ...s, group: 'NIN/BVN' })),
+        ...verificationPrices.map((s) => ({ ...s, group: s.service.startsWith('TECHHUB_DATA_') ? 'Techhub Verify' : 'NIN/BVN' })),
         ...cacPrices.map((s) => ({ ...s, group: 'CAC' })),
         ...tinPrices.map((s) => ({ ...s, group: 'TIN' })),
         ...bvnModPrices.map((s) => ({ ...s, group: 'BVN Modification' })),
@@ -609,7 +609,7 @@ function renderPage(params: {
 
   <div class="card">
     <h2>5. Manual prices — Services</h2>
-    <p class="hint">Select any mix of NIN/BVN, CAC, JAMB, manual services and result pins. Enter one shared price to apply it to every selected service, or leave it blank to use each row's individual price.</p>
+    <p class="hint">Select any mix of NIN/BVN, Techhub identity, tax, CAC, vehicle, bank, JAMB, manual services and result pins. Enter one shared price to apply it to every selected service, or leave it blank to use each row's individual price.</p>
     <form method="POST" action="/admin/bulk-pricing/services-manual" onsubmit="return confirmManualSave(this, 'service')">
       <label>One price for all selected services (₦, optional)</label>
       <input type="number" name="sharedPrice" step="0.01" min="0.01" placeholder="e.g. 1500">
