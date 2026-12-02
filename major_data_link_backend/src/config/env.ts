@@ -31,6 +31,14 @@ const EnvSchema = z.object({
   BILALSADASUB_PASSWORD: z.string().optional(),
   BILALSADASUB_LOW_BALANCE_THRESHOLD: z.coerce.number().positive().default(2000),
   BILALSADASUB_LOW_BALANCE_ALERT_COOLDOWN_MINUTES: z.coerce.number().int().positive().default(60),
+
+  // VTpass airtime and data. Defaults to sandbox until an admin deliberately
+  // switches to VTpass and production credentials are configured.
+  VTPASS_BASE_URL: z.string().url().default('https://sandbox.vtpass.com/api'),
+  VTPASS_API_KEY: z.string().optional(),
+  VTPASS_PUBLIC_KEY: z.string().optional(),
+  VTPASS_SECRET_KEY: z.string().optional(),
+  VTPASS_TIMEOUT_MS: z.coerce.number().int().positive().default(15000),
   ALRAHUZ_DATA_PLANS_PATH: z.string().default('/data/'),
   ALRAHUZ_BALANCE_PATH: z.string().default('/user/'),
   ALRAHUZ_FUNDING_ACCOUNT_NUMBER: z.string().default('6651219714'),

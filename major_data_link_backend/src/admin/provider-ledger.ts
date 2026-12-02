@@ -185,7 +185,7 @@ function renderPage(params: {
     .join('');
 
   const providerOptions = params.allProviders
-    .concat(['alrahuz', 'techhub'].filter((p) => !params.allProviders.includes(p)))
+    .concat(['alrahuz', 'bilalsadasub', 'vtpass', 'techhub'].filter((p) => !params.allProviders.includes(p)))
     .map((p) => `<option value="${escape(p)}" ${selectedProvider === p ? 'selected' : ''}>${escape(p)}</option>`)
     .join('');
 

@@ -35,7 +35,7 @@ export async function getPricingSettings() {
 export async function updatePricingSettings(input: {
   dataPlanMarkupPercent?: number;
   dataPlanMarkupNaira?: number;
-  dataAirtimeProvider?: 'alrahuz' | 'bilalsadasub';
+  dataAirtimeProvider?: 'alrahuz' | 'bilalsadasub' | 'vtpass';
   resultPinProvider?: 'alrahuz' | 'bilalsadasub';
   cableMarkupPercent?: number;
   electricityMarkupPercent?: number;

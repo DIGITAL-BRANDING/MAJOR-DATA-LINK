@@ -3,6 +3,7 @@ import { logAdminAction } from './audit.js';
 import type { AdminSessionUser } from './auth.js';
 import { prisma } from '../lib/prisma.js';
 import { dataPlanPricingService } from '../services/data-plan-pricing.service.js';
+import * as vtpass from '../services/vtpass.service.js';
 import { getPricingSettings, updatePricingSettings } from '../services/pricing-settings.service.js';
 import { listServicePricesForAdmin, updateServicePrice } from '../services/result-pin.service.js';
 import { listVerificationPricesForAdmin } from '../services/verification.service.js';
@@ -58,7 +59,7 @@ function field(req: Request, name: string): string {
  * req.session.adminUser the exact way @adminjs/express does internally.
  *
  * Five tools on one page:
- *  1. Provider switch - which upstream (Alrahuz/BilalSadaSub) fulfills each
+ *  1. Provider switch - which upstream (Alrahuz/BilalSadaSub/VTpass) fulfills each
  *     purchase type, plus Cable/Electricity markup %.
  *  2. Default markup (PricingSettings) - the fallback used for any data
  *     plan with no price override of its own.
@@ -190,7 +191,11 @@ export function registerBulkPricingRoutes(router: Router) {
     const cableMarkupPercent = parseNonNegativeNumber(field(req, 'cableMarkupPercent'));
     const electricityMarkupPercent = parseNonNegativeNumber(field(req, 'electricityMarkupPercent'));
 
-    const dataAirtimeProvider = dataAirtimeProviderRaw === 'bilalsadasub' ? 'bilalsadasub' : 'alrahuz';
+    const dataAirtimeProvider = dataAirtimeProviderRaw === 'bilalsadasub' || dataAirtimeProviderRaw === 'vtpass' ? dataAirtimeProviderRaw : 'alrahuz';
+
+    if (dataAirtimeProvider === 'vtpass' && !vtpass.isConfigured()) {
+      return res.redirect('/admin/bulk-pricing?flash=' + encodeFlash('error', 'Configure VTPASS_API_KEY, VTPASS_PUBLIC_KEY and VTPASS_SECRET_KEY before selecting VTpass.'));
+    }
 
     if (cableMarkupPercent === null || electricityMarkupPercent === null) {
       return res.redirect('/admin/bulk-pricing?flash=' + encodeFlash('error', 'Cable and electricity markup % must both be valid numbers ≥ 0.'));
@@ -221,7 +226,7 @@ export function registerBulkPricingRoutes(router: Router) {
     const networkRaw = field(req, 'network').trim();
     const network = networkRaw ? networkRaw : undefined;
     const providerRaw = field(req, 'dataPlanProvider');
-    const provider = providerRaw === 'bilalsadasub' ? 'bilalsadasub' : providerRaw === 'alrahuz' ? 'alrahuz' : undefined;
+    const provider = providerRaw === 'bilalsadasub' ? 'bilalsadasub' : providerRaw === 'vtpass' ? 'vtpass' : providerRaw === 'alrahuz' ? 'alrahuz' : undefined;
     if (percent === null || naira === null) {
       return res.redirect('/admin/bulk-pricing?flash=' + encodeFlash('error', 'Markup % and ₦ must both be valid numbers ≥ 0.'));
     }
@@ -512,12 +517,13 @@ function renderPage(params: {
 
   <div class="card">
     <h2>1. Provider switch</h2>
-    <p class="hint">Choose the upstream for Data and Airtime. Result PINs are fulfilled instantly from the local stock you add in Result PIN Stock. Cable TV and Electricity always use BilalSadaSub.</p>
+    <p class="hint">Choose the upstream for Data and Airtime. VTpass credentials and sandbox/live base URL are configured in the server environment. Result PINs are fulfilled instantly from local stock; Cable TV and Electricity use BilalSadaSub.</p>
     <form method="POST" action="/admin/bulk-pricing/provider-switch">
       <label>Data &amp; Airtime provider</label>
       <select name="dataAirtimeProvider">
         <option value="alrahuz" ${settings.dataAirtimeProvider === 'alrahuz' ? 'selected' : ''}>Alrahuz</option>
         <option value="bilalsadasub" ${settings.dataAirtimeProvider === 'bilalsadasub' ? 'selected' : ''}>BilalSadaSub</option>
+        <option value="vtpass" ${settings.dataAirtimeProvider === 'vtpass' ? 'selected' : ''}>VTpass</option>
       </select>
       <div class="row">
         <div>
@@ -563,9 +569,10 @@ function renderPage(params: {
       </select>
       <label>Provider</label>
       <select name="dataPlanProvider">
-        <option value="">Both providers</option>
+        <option value="">All providers</option>
         <option value="alrahuz">Alrahuz only</option>
         <option value="bilalsadasub">BilalSadaSub only</option>
+        <option value="vtpass">VTpass only</option>
       </select>
       <div class="row">
         <div>

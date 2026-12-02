@@ -8,6 +8,7 @@ import { ApiError } from '../middleware/error.js';
 import { requirePartnerApiKey } from '../middleware/partner-auth.js';
 import { providerService, type ProviderPurchaseInput } from '../services/provider.service.js';
 import * as bilalsadasub from '../services/bilalsadasub.service.js';
+import * as vtpass from '../services/vtpass.service.js';
 import { getPricingSettings } from '../services/pricing-settings.service.js';
 import {
   completePartnerPurchase,
@@ -65,9 +66,9 @@ function idempotencyKeyFrom(req: Request) {
   return key;
 }
 
-async function activeDataAirtimeProvider(): Promise<'alrahuz' | 'bilalsadasub'> {
+async function activeDataAirtimeProvider(): Promise<'alrahuz' | 'bilalsadasub' | 'vtpass'> {
   const settings = await getPricingSettings();
-  return settings.dataAirtimeProvider === 'bilalsadasub' ? 'bilalsadasub' : 'alrahuz';
+  return settings.dataAirtimeProvider === 'bilalsadasub' || settings.dataAirtimeProvider === 'vtpass' ? settings.dataAirtimeProvider : 'alrahuz';
 }
 
 async function purchaseForPartner(input: {
@@ -77,12 +78,18 @@ async function purchaseForPartner(input: {
   description: string;
   metadata: Prisma.InputJsonValue;
   idempotencyKey: string;
-  provider: 'alrahuz' | 'bilalsadasub';
+  provider: 'alrahuz' | 'bilalsadasub' | 'vtpass';
   callProvider: (reference: string) => Promise<NormalizedProviderResponse>;
 }) {
   const debit = await debitPartnerWallet(input);
   if (debit.reused && debit.transaction.status !== TransactionStatus.PENDING) {
     return { transaction: debit.transaction, message: 'Transaction already processed' };
+  }
+  // A pending VTpass order already has a provider request ID. Replaying it
+  // must not create a second upstream vend; the reconciliation worker polls
+  // that same request ID until VTpass reports a final status.
+  if (debit.reused && debit.transaction.providerRef) {
+    return { transaction: debit.transaction, message: 'Transaction is pending confirmation' };
   }
 
   let upstream: NormalizedProviderResponse;
@@ -277,6 +284,7 @@ partnerApiRoutes.get('/data/plans/:network/categories', async (req, res) => {
   const provider = await activeDataAirtimeProvider();
   const data = provider === 'bilalsadasub'
     ? await bilalsadasub.getDataPlanCategories(req.params.network)
+    : provider === 'vtpass' ? await vtpass.getDataPlanCategories(req.params.network)
     : await providerService.getDataPlanCategories(req.params.network);
   res.json({ status: true, data });
 });
@@ -286,6 +294,7 @@ partnerApiRoutes.get('/data/plans/:network', async (req, res) => {
   const provider = await activeDataAirtimeProvider();
   const plans = provider === 'bilalsadasub'
     ? await bilalsadasub.getDataPlans(req.params.network, category)
+    : provider === 'vtpass' ? await vtpass.getDataPlans(req.params.network, category)
     : await providerService.getDataPlans(req.params.network, category);
   res.json({ status: true, data: [...plans].sort((a, b) => a.sellingAmount - b.sellingAmount) });
 });
@@ -462,6 +471,7 @@ partnerApiRoutes.post('/data/purchase', purchaseLimiter, async (req, res) => {
   const provider = await activeDataAirtimeProvider();
   const plan = provider === 'bilalsadasub'
     ? await bilalsadasub.getDataPlan(body.network, body.plan_id)
+    : provider === 'vtpass' ? await vtpass.getDataPlan(body.network, body.plan_id)
     : await providerService.getDataPlan(body.network, body.plan_id);
   const result = await purchaseForPartner({
     partnerId: req.partner!.id,
@@ -473,6 +483,7 @@ partnerApiRoutes.post('/data/purchase', purchaseLimiter, async (req, res) => {
     provider,
     callProvider: (reference) => provider === 'bilalsadasub'
       ? bilalsadasub.buyData({ network: body.network, planId: body.plan_id, phone: body.phone, reference })
+      : provider === 'vtpass' ? vtpass.buyData({ network: body.network, planId: body.plan_id, phone: body.phone, reference })
       : providerService.buyData({ network: body.network, planId: body.plan_id, phone: body.phone, amount: plan.amount, reference } satisfies ProviderPurchaseInput)
   });
   res.json({ status: result.transaction.status === TransactionStatus.SUCCESS, message: result.message, data: partnerTransactionResponse(result.transaction) });
@@ -481,6 +492,7 @@ partnerApiRoutes.post('/data/purchase', purchaseLimiter, async (req, res) => {
 partnerApiRoutes.post('/airtime/purchase', purchaseLimiter, async (req, res) => {
   const body = z.object({ network: z.string().min(1), phone: z.string().trim().min(6).max(20), amount: z.number().positive().max(500000) }).parse(req.body);
   const provider = await activeDataAirtimeProvider();
+  if (provider === 'vtpass') vtpass.assertConfigured();
   const result = await purchaseForPartner({
     partnerId: req.partner!.id,
     amount: body.amount,
@@ -491,6 +503,7 @@ partnerApiRoutes.post('/airtime/purchase', purchaseLimiter, async (req, res) => 
     provider,
     callProvider: (reference) => provider === 'bilalsadasub'
       ? bilalsadasub.buyAirtime({ network: body.network, phone: body.phone, amount: body.amount, reference })
+      : provider === 'vtpass' ? vtpass.buyAirtime({ network: body.network, phone: body.phone, amount: body.amount, reference })
       : providerService.buyAirtime({ network: body.network, phone: body.phone, amount: body.amount, reference } satisfies ProviderPurchaseInput)
   });
   res.json({ status: result.transaction.status === TransactionStatus.SUCCESS, message: result.message, data: partnerTransactionResponse(result.transaction) });

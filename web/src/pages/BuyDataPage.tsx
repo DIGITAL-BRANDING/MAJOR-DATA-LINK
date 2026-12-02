@@ -16,9 +16,9 @@ const NETWORKS = [
 // 'promo' -> BilalSadaSub, 'data' -> Alrahuz. Kept as this app-facing
 // 'promo'/'data' pair (not the raw provider name) so the chooser step reads
 // naturally and the provider mapping stays in one place if it ever changes.
-type PlanMode = 'promo' | 'data';
-function providerFor(mode: PlanMode): 'bilalsadasub' | 'alrahuz' {
-  return mode === 'promo' ? 'bilalsadasub' : 'alrahuz';
+type PlanMode = 'promo' | 'data' | 'vtpass';
+function providerFor(mode: PlanMode): 'bilalsadasub' | 'alrahuz' | 'vtpass' {
+  return mode === 'promo' ? 'bilalsadasub' : mode === 'vtpass' ? 'vtpass' : 'alrahuz';
 }
 
 type Category = { category: string; count: number };
@@ -180,9 +180,9 @@ export default function BuyDataPage() {
 
         <div className="max-w-xl rounded-2xl border border-parchment-line bg-parchment p-5 sm:p-6">
           <h1 className="font-display text-2xl font-bold text-ink">Buy Data</h1>
-          <p className="mt-1 font-body text-sm text-ink-600">Pick the kind of data plan you want to buy</p>
+          <p className="mt-1 font-body text-sm text-ink-600">Choose a data provider and plan source</p>
 
-          <div className="mt-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2">
+          <div className="mt-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
             <button
               type="button"
               onClick={() => setPlanMode('promo')}
@@ -208,6 +208,20 @@ export default function BuyDataPage() {
               <span className="font-display text-base font-bold text-ink">Data Plans</span>
               <span className="font-body text-xs text-ink-600">
                 Regular data bundles across every network - always available.
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPlanMode('vtpass')}
+              className="flex flex-col items-start gap-3 rounded-xl border-2 border-parchment-line bg-cream p-5 text-left transition hover:border-gold-500"
+            >
+              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gold-500/15 text-gold-700">
+                <Wifi size={20} />
+              </span>
+              <span className="font-display text-base font-bold text-ink">VTpass Plans</span>
+              <span className="font-body text-xs text-ink-600">
+                Data bundles supplied directly by VTpass across supported networks.
               </span>
             </button>
           </div>

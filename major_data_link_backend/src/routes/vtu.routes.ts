@@ -8,6 +8,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { pinField, requirePinConfirmation } from '../lib/require-pin.js';
 import { providerService, type ProviderPurchaseInput } from '../services/provider.service.js';
 import * as bilalsadasub from '../services/bilalsadasub.service.js';
+import * as vtpass from '../services/vtpass.service.js';
 import { getPricingSettings } from '../services/pricing-settings.service.js';
 import type { NormalizedProviderResponse } from '../services/provider-types.js';
 import { debitWallet, refundWallet } from '../services/wallet.service.js';
@@ -33,9 +34,9 @@ function idempotencyKeyFrom(req: Request) {
  * back to 'alrahuz' for any unrecognized value rather than throwing, so a
  * bad/blank DB value can never take purchasing down entirely.
  */
-async function activeDataAirtimeProvider(): Promise<'alrahuz' | 'bilalsadasub'> {
+async function activeDataAirtimeProvider(): Promise<'alrahuz' | 'bilalsadasub' | 'vtpass'> {
   const settings = await getPricingSettings();
-  return settings.dataAirtimeProvider === 'bilalsadasub' ? 'bilalsadasub' : 'alrahuz';
+  return settings.dataAirtimeProvider === 'bilalsadasub' || settings.dataAirtimeProvider === 'vtpass' ? settings.dataAirtimeProvider : 'alrahuz';
 }
 
 /**
@@ -48,8 +49,8 @@ async function activeDataAirtimeProvider(): Promise<'alrahuz' | 'bilalsadasub'> 
  * so older app builds and any other caller of these endpoints keep working
  * exactly as before this chooser step existed.
  */
-async function resolveDataProvider(explicit?: string): Promise<'alrahuz' | 'bilalsadasub'> {
-  if (explicit === 'alrahuz' || explicit === 'bilalsadasub') return explicit;
+async function resolveDataProvider(explicit?: string): Promise<'alrahuz' | 'bilalsadasub' | 'vtpass'> {
+  if (explicit === 'alrahuz' || explicit === 'bilalsadasub' || explicit === 'vtpass') return explicit;
   return activeDataAirtimeProvider();
 }
 
@@ -69,7 +70,7 @@ export async function processProviderPurchase(params: {
   description: string;
   metadata: Prisma.InputJsonValue;
   idempotencyKey?: string;
-  provider: 'alrahuz' | 'bilalsadasub';
+  provider: 'alrahuz' | 'bilalsadasub' | 'vtpass';
   /**
    * Our best-known cost basis at debit time (e.g. plan.providerAmount for
    * data). Omit for purchase types with no config-based cost available up
@@ -222,7 +223,8 @@ export async function processProviderPurchase(params: {
 vtuRoutes.get('/data/plans/:network/categories', async (req, res) => {
   const provider = await resolveDataProvider(typeof req.query.provider === 'string' ? req.query.provider : undefined);
   const categories =
-    provider === 'bilalsadasub'
+    provider === 'vtpass' ? await vtpass.getDataPlanCategories(req.params.network)
+      : provider === 'bilalsadasub'
       ? await bilalsadasub.getDataPlanCategories(req.params.network)
       : await providerService.getDataPlanCategories(req.params.network);
   res.json({ status: true, data: categories });
@@ -232,7 +234,8 @@ vtuRoutes.get('/data/plans/:network', async (req, res) => {
   const category = typeof req.query.category === 'string' ? req.query.category : undefined;
   const provider = await resolveDataProvider(typeof req.query.provider === 'string' ? req.query.provider : undefined);
   const plans =
-    provider === 'bilalsadasub'
+    provider === 'vtpass' ? await vtpass.getDataPlans(req.params.network, category)
+      : provider === 'bilalsadasub'
       ? await bilalsadasub.getDataPlans(req.params.network, category)
       : await providerService.getDataPlans(req.params.network, category);
   // Cheapest first, regardless of which provider/category this came from -
@@ -252,7 +255,7 @@ vtuRoutes.post('/data/purchase', async (req, res) => {
     amount: z.number().positive().optional(),
     // Explicit choice from the Buy Data chooser step ("Promo Plans" vs
     // "Data Plans") - see resolveDataProvider()'s doc-comment above.
-    provider: z.enum(['alrahuz', 'bilalsadasub']).optional(),
+    provider: z.enum(['alrahuz', 'bilalsadasub', 'vtpass']).optional(),
     ...pinField
   }).parse(req.body);
   await requirePinConfirmation(req.user!.id, body.pin);
@@ -260,7 +263,8 @@ vtuRoutes.post('/data/purchase', async (req, res) => {
 
   const provider = await resolveDataProvider(body.provider);
   const plan =
-    provider === 'bilalsadasub'
+    provider === 'vtpass' ? await vtpass.getDataPlan(body.network, body.plan_id)
+      : provider === 'bilalsadasub'
       ? await bilalsadasub.getDataPlan(body.network, body.plan_id)
       : await providerService.getDataPlan(body.network, body.plan_id);
 
@@ -282,7 +286,8 @@ vtuRoutes.post('/data/purchase', async (req, res) => {
     // actual reported balance delta on success, see processProviderPurchase above.
     costKobo: BigInt(Math.round(plan.providerAmount * 100)),
     callProvider: (reference) =>
-      provider === 'bilalsadasub'
+      provider === 'vtpass' ? vtpass.buyData({ network: body.network, planId: body.plan_id, phone: body.phone, reference })
+        : provider === 'bilalsadasub'
         ? bilalsadasub.buyData({ network: body.network, planId: body.plan_id, phone: body.phone, reference })
         : providerService.buyData({
             network: body.network,
@@ -313,6 +318,7 @@ vtuRoutes.post('/airtime/purchase', async (req, res) => {
 
   const { pin: _pin, ...metadataBody } = body;
   const provider = await activeDataAirtimeProvider();
+  if (provider === 'vtpass') vtpass.assertConfigured();
 
   const result = await processProviderPurchase({
     userId: req.user!.id,
@@ -331,7 +337,8 @@ vtuRoutes.post('/airtime/purchase', async (req, res) => {
     idempotencyKey: idempotencyKeyFrom(req),
     provider,
     callProvider: (reference) =>
-      provider === 'bilalsadasub'
+      provider === 'vtpass' ? vtpass.buyAirtime({ network: body.network, phone: body.phone, amount: body.amount, reference })
+        : provider === 'bilalsadasub'
         ? bilalsadasub.buyAirtime({ network: body.network, phone: body.phone, amount: body.amount, reference })
         : providerService.buyAirtime({
             network: body.network,
