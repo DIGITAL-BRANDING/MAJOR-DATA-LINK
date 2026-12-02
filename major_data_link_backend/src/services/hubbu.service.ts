@@ -54,6 +54,26 @@ function responseLayers(raw: HubbuResponse): Json[] {
   return layers;
 }
 
+/** Every nested object, so identity data is found wherever the provider puts it (nin_data, details, user ...). */
+function deepLayers(raw: Json, maxDepth = 6): Json[] {
+  const layers: Json[] = [];
+  const seen = new Set<object>();
+  const visit = (value: unknown, depth: number) => {
+    if (depth > maxDepth) return;
+    if (Array.isArray(value)) { for (const item of value.slice(0, 5)) visit(item, depth + 1); return; }
+    const current = record(value);
+    if (!Object.keys(current).length || seen.has(current)) return;
+    seen.add(current);
+    layers.push(current);
+    for (const [key, child] of Object.entries(current)) {
+      if (key.startsWith('__')) continue; // our own envelope fields (raw body etc.)
+      if (child && typeof child === 'object') visit(child, depth + 1);
+    }
+  };
+  visit(raw, 0);
+  return layers;
+}
+
 function firstValue(layers: Json[], keys: string[]) {
   for (const layer of layers) for (const key of keys) if (layer[key] !== undefined && layer[key] !== null && layer[key] !== '') return layer[key];
   return undefined;
@@ -61,14 +81,28 @@ function firstValue(layers: Json[], keys: string[]) {
 
 function stringValue(value: unknown) { return value === undefined || value === null ? undefined : String(value); }
 
+const normKey = (key: string) => key.toLowerCase().replace(/[^a-z0-9]/g, '');
+
+/** First non-empty value whose key matches any alias, ignoring case, underscores and camelCase. */
+function pick(value: Json, aliases: string[]): string | undefined {
+  const wanted = new Set(aliases.map(normKey));
+  for (const [key, item] of Object.entries(value)) {
+    if (!wanted.has(normKey(key))) continue;
+    if (item === undefined || item === null || typeof item === 'object') continue;
+    const text = String(item).trim();
+    if (text) return text;
+  }
+  return undefined;
+}
+
 function identityFields(value: Json): IdentitySlipField[] {
-  const first = stringValue(firstValue([value], ['first_name', 'firstName', 'firstname', 'given_name', 'givenName']));
-  const middle = stringValue(firstValue([value], ['middle_name', 'middleName', 'other_names', 'otherNames']));
-  const last = stringValue(firstValue([value], ['last_name', 'lastName', 'surname', 'family_name', 'familyName']));
-  const nin = stringValue(firstValue([value], ['nin', 'nin_number', 'ninNumber', 'id_number', 'idNumber']));
-  const phone = stringValue(firstValue([value], ['phone', 'phone_number', 'phoneNumber', 'mobile']));
-  const dob = stringValue(firstValue([value], ['date_of_birth', 'dateOfBirth', 'dob', 'birthdate']));
-  const gender = stringValue(firstValue([value], ['gender', 'sex']));
+  const first = pick(value, ['first_name', 'firstName', 'firstname', 'given_name', 'givenName', 'forename']);
+  const middle = pick(value, ['middle_name', 'middleName', 'other_names', 'otherNames', 'other_name']);
+  const last = pick(value, ['last_name', 'lastName', 'surname', 'family_name', 'familyName']);
+  const nin = pick(value, ['nin', 'nin_number', 'ninNumber', 'id_number', 'idNumber', 'vnin']);
+  const phone = pick(value, ['phone', 'phone_number', 'phoneNumber', 'mobile', 'mobile_number', 'telephone', 'telephone_no']);
+  const dob = pick(value, ['date_of_birth', 'dateOfBirth', 'dob', 'birthdate', 'birth_date', 'birthday']);
+  const gender = pick(value, ['gender', 'sex']);
   return [
     { label: 'First Name', value: first },
     { label: 'Middle Name', value: middle },
@@ -87,11 +121,19 @@ function isIdentityData(value: Json) {
 }
 
 function successState(raw: HubbuResponse): 'success' | 'failure' | 'pending' | 'unknown' {
-  if (!raw.__jsonValid) return 'unknown';
+  // A 4xx means Hubbu refused the request before doing any work (wrong address -> 404/405, bad key
+  // -> 401/403, rate limited -> 429, malformed -> 400/422): nothing was processed or charged, so it is a
+  // definite failure that can be refunded and passed to the next provider. Only a timeout (408), a
+  // conflict (409), a 5xx, or a 2xx we cannot read leave the outcome genuinely unknown. Before this,
+  // a plain-text/HTML 404 counted as "unknown" and left the customer's money stuck PENDING for manual review.
+  const rejectedBeforeProcessing = raw.__httpStatus >= 400 && raw.__httpStatus < 500 && raw.__httpStatus !== 408 && raw.__httpStatus !== 409;
+  if (!raw.__jsonValid) return rejectedBeforeProcessing ? 'failure' : 'unknown';
   const layers = responseLayers(raw);
   const status = firstValue(layers, ['status', 'state', 'outcome']);
   const normalized = typeof status === 'string' ? status.trim().toLowerCase() : '';
   if (status === true || status === 1 || ['true', '1', 'success', 'successful', 'completed', 'complete', 'verified', 'ok'].includes(normalized)) return 'success';
+  if (typeof status === 'number' && status >= 200 && status < 300) return 'success';
+  if (['200', '201', '00'].includes(normalized)) return 'success';
   if (['pending', 'queued', 'processing', 'in_progress', 'in progress', 'accepted'].includes(normalized)) return 'pending';
   if (['failed', 'failure', 'error', 'rejected', 'declined'].includes(normalized)) return 'failure';
   if (firstValue(layers, ['success']) === true) return 'success';
@@ -110,6 +152,17 @@ function safeMessage(raw: HubbuResponse, fallback: string) {
   return nonEmpty(value) ? value.trim().slice(0, 500) : fallback;
 }
 
+/**
+ * Full URL for an endpoint path, keeping any path that is part of HUBBU_BASE_URL.
+ * `new URL('/nin/verify', 'https://host/api/v1/')` would silently DROP "/api/v1";
+ * joining relative to the base keeps it. With a plain host as the base the result
+ * is the same as before.
+ */
+function endpoint(path: string): URL {
+  const base = env.HUBBU_BASE_URL.endsWith('/') ? env.HUBBU_BASE_URL : `${env.HUBBU_BASE_URL}/`;
+  return new URL(path.replace(/^\/+/, ''), base);
+}
+
 async function request(path: string, body?: Json): Promise<HubbuResponse> {
   const key = apiKey();
   if (!key) throw new ApiError(503, 'Hubbu provider is not configured.', 'PROVIDER_NOT_CONFIGURED');
@@ -117,7 +170,7 @@ async function request(path: string, body?: Json): Promise<HubbuResponse> {
   const timer = setTimeout(() => controller.abort(), LOOKUP_TIMEOUT_MS);
   let response: Response;
   try {
-    response = await fetch(new URL(path, env.HUBBU_BASE_URL.endsWith('/') ? env.HUBBU_BASE_URL : `${env.HUBBU_BASE_URL}/`), {
+    response = await fetch(endpoint(path), {
       method: body ? 'POST' : 'GET',
       headers: { 'X-API-KEY': key, ...(body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' }) },
       ...(body ? { body: JSON.stringify(body) } : {}), signal: controller.signal, redirect: 'error'
@@ -143,9 +196,43 @@ async function request(path: string, body?: Json): Promise<HubbuResponse> {
       __rawBody: rawBody.slice(0, MAX_PDF_BYTES),
       __jsonValid: jsonValid
     };
-    console.info('[hubbu] API response', JSON.stringify({ path, http_status: response.status, json_valid: jsonValid, provider_state: successState(envelope), response_keys: Object.keys(parsedRecord) }));
+    console.info('[hubbu] API response', JSON.stringify({ path, url: `${endpoint(path).origin}${endpoint(path).pathname}`, http_status: response.status, json_valid: jsonValid, provider_state: successState(envelope), response_keys: Object.keys(parsedRecord) }));
+    if (!jsonValid && (response.status === 404 || response.status === 405)) {
+      console.error('[hubbu] ENDPOINT NOT FOUND - Hubbu does not serve this address. Check HUBBU_BASE_URL (and any path it needs, e.g. /api/v1) against the base URL in the Hubbu dashboard docs.', JSON.stringify({
+        url: `${endpoint(path).origin}${endpoint(path).pathname}`,
+        http_status: response.status,
+        body_preview: previewNonJson(rawBody)
+      }));
+    }
+    if (successState(envelope) === 'unknown') {
+      // Say WHY we could not classify it, using shapes only (key names and value types, never values),
+      // so one log line is enough to see what Hubbu actually sent.
+      console.warn('[hubbu] UNCLASSIFIED response', JSON.stringify({
+        path,
+        http_status: response.status,
+        content_type: response.headers.get('content-type'),
+        json_valid: jsonValid,
+        shape: jsonValid ? describeShape(parsed) : undefined,
+        body_preview: jsonValid ? undefined : previewNonJson(rawBody)
+      }));
+    }
     return envelope;
   } finally { clearTimeout(timer); }
+}
+
+/** Key names and value types only, to a limited depth. Never includes values (they can be personal data). */
+export function describeShape(value: unknown, depth = 0): unknown {
+  if (Array.isArray(value)) return depth >= 3 ? 'array' : [value.length ? describeShape(value[0], depth + 1) : 'empty'];
+  if (value && typeof value === 'object') {
+    if (depth >= 3) return 'object';
+    return Object.fromEntries(Object.entries(value as Json).slice(0, 40).map(([k, v]) => [k, describeShape(v, depth + 1)]));
+  }
+  return value === null ? 'null' : typeof value;
+}
+
+/** First part of a non-JSON body (HTML error page, gateway message), with long digit runs masked. */
+export function previewNonJson(body: string): string {
+  return body.replace(/\s+/g, ' ').replace(/\d{8,}/g, '#').slice(0, 200);
 }
 
 async function readTextBounded(response: Response, limit: number): Promise<string> {
@@ -177,7 +264,7 @@ function downloadToken(value: string): string | null {
     if (/^https?:\/\//i.test(trimmed) || trimmed.startsWith('/')) {
       const url = new URL(trimmed, env.HUBBU_BASE_URL);
       const base = new URL(env.HUBBU_BASE_URL);
-      if (url.protocol !== 'https:' || url.origin !== base.origin || url.pathname !== '/slips/download') return null;
+      if (url.protocol !== 'https:' || url.origin !== base.origin || url.pathname !== endpoint('/slips/download').pathname) return null;
       return url.searchParams.get('file');
     }
     // Docs may return the download token directly rather than a URL.
@@ -187,7 +274,7 @@ function downloadToken(value: string): string | null {
 
 async function downloadPdf(token: string): Promise<string | undefined> {
   if (!env.HUBBU_API_KEY) return undefined;
-  const url = new URL('/slips/download', env.HUBBU_BASE_URL.endsWith('/') ? env.HUBBU_BASE_URL : `${env.HUBBU_BASE_URL}/`);
+  const url = endpoint('/slips/download');
   url.searchParams.set('file', token);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), DOWNLOAD_TIMEOUT_MS);
@@ -219,10 +306,12 @@ async function extractSlipResult(raw: HubbuResponse, fallback: string, title: 'N
   let state = successState(raw);
   const rawData = firstValue(layers, ['result', 'user_data', 'userData', 'profile', 'record', 'response', 'payload']);
   const userData = (isIdentityData(record(rawData)) ? record(rawData) : undefined)
-    ?? layers.find(isIdentityData);
-  const pdf = firstValue(layers, ['pdf_base64', 'pdf', 'pdfBase64']);
-  const downloadUrl = firstValue(layers, ['download_url', 'pdf_url', 'slip_url', 'downloadUrl']);
-  let base64 = nonEmpty(pdf) ? pdf.replace(/^data:application\/pdf;base64,/i, '').replace(/\s/g, '') : undefined;
+    ?? layers.find(isIdentityData)
+    ?? deepLayers(raw).find(isIdentityData);
+  const everyLayer = [...layers, ...deepLayers(raw)];
+  const pdf = firstValue(everyLayer, ['pdf_base64', 'pdf', 'pdfBase64', 'slip_base64', 'slip', 'document_base64', 'pdf_data', 'pdfData']);
+  const downloadUrl = firstValue(everyLayer, ['download_url', 'pdf_url', 'slip_url', 'downloadUrl', 'download_link', 'slip_download_url', 'file_url']);
+  let base64 = nonEmpty(pdf) && typeof pdf === 'string' ? pdf.replace(/^data:application\/pdf;base64,/i, '').replace(/\s/g, '') : undefined;
   if (base64 && (!/^[A-Za-z0-9+/]*={0,2}$/.test(base64) || Buffer.from(base64, 'base64').subarray(0, 5).toString('ascii') !== '%PDF-')) base64 = undefined;
   let downloadError: string | undefined;
   if (!base64 && nonEmpty(downloadUrl)) {

@@ -1292,7 +1292,16 @@ export function purchaseNinVerificationV4(params: { userId: string; nin: string;
     description: `NIN Verification (V4, ${params.tier})`,
     operational: { mode: 'by_nin', tier: params.tier }, pii: { nin: params.nin }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'hubbu',
-    callByProvider: { hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier }) }
+    // Hubbu is asked first. If it fails or cannot confirm, the same read-only lookup moves on
+    // (same idea as V4 by phone): Techhub, AbjikTech, then FranceVerified.
+    providerOrder: ['hubbu', 'techhub', 'abjiktech', 'franceverified'],
+    fallbackOnPending: true,
+    callByProvider: { hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier }) },
+    retryNoRecordWith: {
+      techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, params.tier),
+      abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
+      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal')
+    }
   });
 }
 
@@ -1415,7 +1424,7 @@ export function purchaseNinByPhoneV4(params: { userId: string; phone: string; ti
     userId: params.userId, service: NIN_PHONE_SLIP_V4_SERVICE_BY_TIER[params.tier], transactionType: TransactionType.NIN_VERIFICATION,
     description: `NIN slip (V4, ${params.tier}) by Phone`, operational: { mode: 'by_phone', tier: params.tier },
     pii: { phone: params.phone }, idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'hubbu',
-    providerOrder: ['techhub', 'abjiktech', 'hubbu'],
+    providerOrder: ['hubbu', 'techhub', 'abjiktech', 'franceverified'],
     fallbackOnPending: true,
     callByProvider: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
@@ -1531,7 +1540,14 @@ export function purchaseNinByDemographicV4(params: { userId: string; firstname: 
     description: 'NIN slip by demographic details (V4)', operational: { mode: 'by_demographic' },
     pii: { firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'hubbu',
-    callByProvider: { hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender }) }
+    providerOrder: ['hubbu', 'techhub', 'abjiktech', 'franceverified'],
+    fallbackOnPending: true,
+    callByProvider: { hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender }) },
+    retryNoRecordWith: {
+      techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender })
+    }
   });
 }
 
