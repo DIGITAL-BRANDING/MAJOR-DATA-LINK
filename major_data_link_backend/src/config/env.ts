@@ -101,7 +101,7 @@ const EnvSchema = z.object({
   ABJIKTECH_API_KEY: z.string().optional(),
   // Hubbu identity verification API. Keep credentials server-side; endpoints
   // are rooted at HUBBU_BASE_URL and authenticated with X-API-KEY.
-  HUBBU_BASE_URL: z.string().url().default('https://hubbu.com.ng'),
+  HUBBU_BASE_URL: z.string().url().default('https://hubbu.com.ng/api/v1'),
   HUBBU_API_KEY: z.string().optional(),
   // Monnify live-only identity verification API. Keep credentials server-side.
   MONNIFY_BASE_URL: z.string().url().default('https://api.monnify.com'),

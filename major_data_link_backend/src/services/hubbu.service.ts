@@ -152,14 +152,12 @@ function safeMessage(raw: HubbuResponse, fallback: string) {
   return nonEmpty(value) ? value.trim().slice(0, 500) : fallback;
 }
 
-/**
- * Full URL for an endpoint path, keeping any path that is part of HUBBU_BASE_URL.
- * `new URL('/nin/verify', 'https://host/api/v1/')` would silently DROP "/api/v1";
- * joining relative to the base keeps it. With a plain host as the base the result
- * is the same as before.
- */
+/** Hubbu documents every endpoint below `/api/v1`; normalize old host-only env values too. */
 function endpoint(path: string): URL {
-  const base = env.HUBBU_BASE_URL.endsWith('/') ? env.HUBBU_BASE_URL : `${env.HUBBU_BASE_URL}/`;
+  const base = new URL(env.HUBBU_BASE_URL);
+  const basePath = base.pathname.replace(/\/+$/, '');
+  if (!/(?:^|\/)api\/v1$/i.test(basePath)) base.pathname = `${basePath}/api/v1`;
+  base.pathname = `${base.pathname.replace(/\/+$/, '')}/`;
   return new URL(path.replace(/^\/+/, ''), base);
 }
 

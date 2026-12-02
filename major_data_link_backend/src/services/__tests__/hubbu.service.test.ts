@@ -18,7 +18,7 @@ describe('Hubbu NIN verification responses', () => {
     globalThis.fetch = fetchMock as never;
     const r = await hubbuService.verifyNin({ method: 'nin', nin: '12345678901', slip_type: 'premium' });
     const [url, init] = fetchMock.mock.calls[0] as unknown as [URL, RequestInit];
-    expect(String(url)).toBe('https://hubbu.example/nin/verify');
+    expect(String(url)).toBe('https://hubbu.example/api/v1/nin/verify');
     expect((init.headers as Record<string, string>)['X-API-KEY']).toBe('test-key');
     expect(JSON.parse(String(init.body))).toEqual({ method: 'nin', nin: '12345678901', slip_type: 'premium' });
     expect(r.ok).toBe(true);
@@ -110,7 +110,7 @@ describe('Hubbu rejects the request before doing any work (the production 404)',
     await hubbuService.verifyNin({ method: 'nin', nin: '12345678901', slip_type: 'premium' });
     const line = error.mock.calls.map((c) => String(c[0]) + String(c[1] ?? '')).find((l) => l.includes('ENDPOINT NOT FOUND'))!;
     expect(line).toContain('HUBBU_BASE_URL');
-    expect(line).toContain('https://hubbu.example/nin/verify');
+    expect(line).toContain('https://hubbu.example/api/v1/nin/verify');
   });
 });
 
@@ -122,13 +122,13 @@ describe('Hubbu base URL', () => {
     await hubbuService.verifyNin({ method: 'nin', nin: '12345678901', slip_type: 'premium' });
     expect(String((fetchMock.mock.calls[0] as unknown as [URL])[0])).toBe('https://hubbu.example/api/v1/nin/verify');
   });
-  it('a plain host (with or without a trailing slash) behaves exactly as before', async () => {
+  it('a plain host (with or without a trailing slash) receives the documented /api/v1 prefix', async () => {
     for (const base of ['https://hubbu.example', 'https://hubbu.example/']) {
       testEnv.HUBBU_BASE_URL = base;
       const fetchMock = reply({ status: 'success', data: { first_name: 'A', nin: '12345678901' }, pdf_base64: 'JVBERi0xLjQ=' });
       globalThis.fetch = fetchMock as never;
       await hubbuService.verifyNin({ method: 'nin', nin: '12345678901', slip_type: 'premium' });
-      expect(String((fetchMock.mock.calls[0] as unknown as [URL])[0])).toBe('https://hubbu.example/nin/verify');
+      expect(String((fetchMock.mock.calls[0] as unknown as [URL])[0])).toBe('https://hubbu.example/api/v1/nin/verify');
     }
   });
 });

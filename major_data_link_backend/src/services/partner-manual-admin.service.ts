@@ -40,7 +40,7 @@ const MANUAL_VERIFICATION_TYPES: TransactionType[] = [
 export function isAdminManageablePartnerRequest(transaction: { type: TransactionType; provider?: string | null; metadata?: unknown }) {
   if (MANUAL_SERVICE_TRANSACTION_TYPES.includes(transaction.type)) return true;
   if (MANUAL_VERIFICATION_TYPES.includes(transaction.type) && transaction.provider === 'manual') return true;
-  if (transaction.type !== TransactionType.IDENTITY_SERVICE_REQUEST || !['techhub', 'abjiktech', 'franceverified'].includes(transaction.provider ?? '')) return false;
+  if (transaction.type !== TransactionType.IDENTITY_SERVICE_REQUEST || !['techhub', 'abjiktech', 'franceverified', 'hubbu'].includes(transaction.provider ?? '')) return false;
 
   const metadata = transaction.metadata as Record<string, unknown> | null | undefined;
   const dispatch = metadata?.manual_dispatch as Record<string, unknown> | undefined;

@@ -8,8 +8,9 @@ import { abjikTicketService } from './abjiktech.service.js';
 import { getVerificationPrice, type IpeClearanceType, type VerificationServiceKey } from './verification.service.js';
 import { submitNinValidationFV } from './franceverified-nin-validation-adapter.service.js';
 import { submitIpeClearanceFV } from './franceverified-ipe-adapter.service.js';
+import { hubbuIsConfigured, hubbuService } from './hubbu.service.js';
 
-export type ManualDispatchProvider = 'techhub' | 'abjiktech' | 'franceverified';
+export type ManualDispatchProvider = 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu';
 type Capabilities = Partial<Record<ManualDispatchProvider, true>>;
 
 const SERVICE_PROVIDERS: Record<string, Capabilities> = {
@@ -24,7 +25,7 @@ const SERVICE_PROVIDERS: Record<string, Capabilities> = {
   NIN_VALIDATION_UPDATE_RECORDS: { techhub: true },
   NIN_PERSONALIZATION: { techhub: true, abjiktech: true },
   BVN_RETRIEVAL: { techhub: true, abjiktech: true },
-  IPE_CLEARANCE: { techhub: true, abjiktech: true, franceverified: true }
+  IPE_CLEARANCE: { techhub: true, abjiktech: true, franceverified: true, hubbu: true }
 };
 
 export function manualDispatchProviders(service: string): ManualDispatchProvider[] {
@@ -33,6 +34,7 @@ export function manualDispatchProviders(service: string): ManualDispatchProvider
   if (supported?.techhub) providers.push('techhub');
   if (supported?.abjiktech) providers.push('abjiktech');
   if (supported?.franceverified) providers.push('franceverified');
+  if (supported?.hubbu) providers.push('hubbu');
   return providers;
 }
 
@@ -40,10 +42,17 @@ export function manualDispatchProviderConfigured(service: string, provider: Manu
   if (!manualDispatchProviders(service).includes(provider)) return false;
   if (provider === 'franceverified') return Boolean(env.FRANCEVERIFIED_API_KEY);
   if (provider === 'abjiktech') return Boolean(env.ABJIKTECH_API_KEY);
+  if (provider === 'hubbu') return hubbuIsConfigured();
   const serviceNeedsBvn = service.startsWith('BVN_');
   return Boolean(serviceNeedsBvn
     ? env.TECHHUB_BVN_API_KEY || env.TECHHUB_API_KEY
     : env.TECHHUB_NIN_API_KEY || env.TECHHUB_API_KEY);
+}
+
+function providerDisplayName(provider: ManualDispatchProvider) {
+  return provider === 'techhub' ? 'Techhub'
+    : provider === 'abjiktech' ? 'AbjikTech'
+      : provider === 'franceverified' ? 'FranceVerified' : 'Hubbu';
 }
 
 function serviceAndOperational(metadata: Record<string, unknown>) {
@@ -58,9 +67,9 @@ function requiredString(pii: Record<string, unknown>, key: string) {
   return value.trim();
 }
 
-async function submitToProvider(service: string, provider: ManualDispatchProvider, metadata: Record<string, unknown>, pii: Record<string, unknown>) {
+async function submitToProvider(service: string, provider: ManualDispatchProvider, metadata: Record<string, unknown>, pii: Record<string, unknown>, reference: string) {
   const { validationType, ipeType } = serviceAndOperational(metadata);
-  if (!manualDispatchProviderConfigured(service, provider)) throw new ApiError(422, `${provider === 'techhub' ? 'Techhub' : provider === 'abjiktech' ? 'AbjikTech' : 'FranceVerified'} is not configured or does not support this service.`, 'MANUAL_PROVIDER_UNAVAILABLE');
+  if (!manualDispatchProviderConfigured(service, provider)) throw new ApiError(422, `${providerDisplayName(provider)} is not configured or does not support this service.`, 'MANUAL_PROVIDER_UNAVAILABLE');
   switch (service) {
     case 'NIN_DELINKING':
       return techhubService.submitDelinking(requiredString(pii, 'nin'), requiredString(pii, 'email'));
@@ -101,6 +110,8 @@ async function submitToProvider(service: string, provider: ManualDispatchProvide
         ? abjikTicketService.submitIpeClearance(requiredString(pii, 'tracking_id'))
         : provider === 'franceverified'
         ? submitIpeClearanceFV(requiredString(pii, 'tracking_id'), ipeType)
+        : provider === 'hubbu'
+        ? hubbuService.submit('/ipe/clearance', { reference, payload: { tracking_id: requiredString(pii, 'tracking_id'), ipe_type: ipeType } })
         : techhubService.submitIpeClearance(requiredString(pii, 'tracking_id'), ipeType);
     default:
       throw new ApiError(422, 'This service has no supported ticket-based provider endpoint.', 'MANUAL_PROVIDER_UNAVAILABLE');
@@ -139,7 +150,7 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
 
   let accepted = false;
   try {
-    const result = await submitToProvider(service, params.provider, metadata, pii);
+    const result = await submitToProvider(service, params.provider, metadata, pii, current.reference);
     accepted = result.ok || result.accepted === true;
     if (!result.ok || !result.ticketId) throw new ApiError(502, result.message || 'The provider did not accept this request.', 'MANUAL_PROVIDER_SUBMIT_FAILED');
     const abjikTransactionId = 'transactionId' in result && typeof result.transactionId === 'string' ? result.transactionId : undefined;

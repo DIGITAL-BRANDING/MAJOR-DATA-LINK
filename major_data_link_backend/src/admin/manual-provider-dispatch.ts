@@ -67,7 +67,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       ]
     };
     const partnerWhere = { status: { in: activeStatuses }, OR: [where, { type: TransactionType.TIN_SERVICE_REQUEST, provider: null }] };
-    const recentWhere = { type: TransactionType.IDENTITY_SERVICE_REQUEST, provider: { in: ['techhub', 'abjiktech', 'franceverified'] }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } };
+    const recentWhere = { type: TransactionType.IDENTITY_SERVICE_REQUEST, provider: { in: ['techhub', 'abjiktech', 'franceverified', 'hubbu'] }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } };
     const [customers, partners, recentCustomers, recentPartners] = await Promise.all([
       prisma.transaction.findMany({ where, include: { user: { select: { fullName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),
       prisma.partnerTransaction.findMany({ where: partnerWhere, include: { partner: { select: { businessName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),
@@ -87,18 +87,18 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       const isTin = row.type === TransactionType.TIN_SERVICE_REQUEST;
       const dispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
       const inRecovery = row.provider === 'manual_dispatching';
-      const dispatched = row.provider === 'techhub' || row.provider === 'abjiktech' || row.provider === 'franceverified';
+      const dispatched = row.provider === 'techhub' || row.provider === 'abjiktech' || row.provider === 'franceverified' || row.provider === 'hubbu';
       const active = row.status === TransactionStatus.PENDING || row.status === TransactionStatus.PROCESSING;
-      const checkable = active && dispatched && (service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service === 'BVN_RETRIEVAL' || service.startsWith('NIN_VALIDATION_'));
+      const checkable = active && dispatched && row.provider !== 'hubbu' && (service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service === 'BVN_RETRIEVAL' || service.startsWith('NIN_VALIDATION_'));
       const canRecover = row.kind === 'partner' && row.provider === 'franceverified' && row.status === TransactionStatus.REVERSED && (service.startsWith('NIN_VALIDATION_') || service === 'IPE_CLEARANCE');
       const dispatchError = typeof dispatch?.error === 'string' ? `<small class="recovery">Last dispatch failed: ${escapeHtml(dispatch.error)}</small>` : '';
       const lastUpdate = row.kind === 'partner' && 'requestUpdates' in row && Array.isArray(row.requestUpdates) && row.requestUpdates[0]
         ? `<small>Latest partner update: ${escapeHtml(row.requestUpdates[0].message)}</small>` : '';
-      const providerChoices = providersFor(service).map(({ provider, enabled }) => `<option value="${provider}" ${enabled ? '' : 'disabled'}>${provider === 'techhub' ? 'Techhub' : provider === 'abjiktech' ? 'AbjikTech' : 'FranceVerified'}${enabled ? '' : ' (not configured)'}</option>`).join('');
+      const providerChoices = providersFor(service).map(({ provider, enabled }) => `<option value="${provider}" ${enabled ? '' : 'disabled'}>${provider === 'techhub' ? 'Techhub' : provider === 'abjiktech' ? 'AbjikTech' : provider === 'hubbu' ? 'Hubbu' : 'FranceVerified'}${enabled ? '' : ' (not configured)'}</option>`).join('');
       const form = isTin
         ? `<strong>TIN is a manual provider service</strong><small>No automated TIN provider endpoint is configured. Review the request details and process it from the partner request queue.</small><a href="/admin/partner-manual-requests">Open partner request queue</a>`
         : dispatched
-        ? `<strong>${escapeHtml(row.provider === 'franceverified' ? 'FranceVerified' : row.provider === 'abjiktech' ? 'AbjikTech' : 'Techhub')} · ${escapeHtml(row.status.toLowerCase())}</strong>${row.providerRef || metadata.ticket_id ? `<small>Ticket: ${escapeHtml(row.providerRef ?? String(metadata.ticket_id))}</small>` : ''}${lastUpdate}${canRecover ? `<form method="post" action="/admin/manual-provider-dispatch/recover/${encodeURIComponent(row.id)}" onsubmit="return confirm('This will debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')} again and resume polling the existing FranceVerified ticket. Continue?')"><button type="submit">Restore request · debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')}</button></form>` : ''}${checkable ? `<form method="post" action="/admin/manual-provider-dispatch/status/${row.kind}/${encodeURIComponent(row.id)}"><button type="submit">Check status</button></form>` : ''}${row.kind === 'partner' && active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Progress update for API partner"><button type="submit">Send update</button></form>` : ''}${row.kind === 'partner' && row.status === TransactionStatus.SUCCESS ? `<form method="post" action="/admin/manual-provider-dispatch/resend-completion/${encodeURIComponent(row.id)}"><button type="submit">Resend completion to partner</button></form>` : ''}${row.kind === 'partner' && !active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Completion/update note for API partner"><button type="submit">Send update</button></form>` : ''}`
+        ? `<strong>${escapeHtml(row.provider === 'franceverified' ? 'FranceVerified' : row.provider === 'abjiktech' ? 'AbjikTech' : row.provider === 'hubbu' ? 'Hubbu' : 'Techhub')} · ${escapeHtml(row.status.toLowerCase())}</strong>${row.providerRef || metadata.ticket_id ? `<small>Ticket: ${escapeHtml(row.providerRef ?? String(metadata.ticket_id))}</small>` : ''}${row.provider === 'hubbu' && active ? `<small>Hubbu does not document a status endpoint. Check the Hubbu dashboard, then complete this request from the ${row.kind === 'partner' ? '<a href="/admin/partner-manual-requests">partner request queue</a>' : '<a href="/admin/manual-requests">manual requests</a>'} page.</small>` : ''}${lastUpdate}${canRecover ? `<form method="post" action="/admin/manual-provider-dispatch/recover/${encodeURIComponent(row.id)}" onsubmit="return confirm('This will debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')} again and resume polling the existing FranceVerified ticket. Continue?')"><button type="submit">Restore request · debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')}</button></form>` : ''}${checkable ? `<form method="post" action="/admin/manual-provider-dispatch/status/${row.kind}/${encodeURIComponent(row.id)}"><button type="submit">Check status</button></form>` : ''}${row.kind === 'partner' && active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Progress update for API partner"><button type="submit">Send update</button></form>` : ''}${row.kind === 'partner' && row.status === TransactionStatus.SUCCESS ? `<form method="post" action="/admin/manual-provider-dispatch/resend-completion/${encodeURIComponent(row.id)}"><button type="submit">Resend completion to partner</button></form>` : ''}${row.kind === 'partner' && !active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Completion/update note for API partner"><button type="submit">Send update</button></form>` : ''}`
         : inRecovery
         ? `<strong class="recovery">Provider may have accepted this request. Reconcile it manually; do not resubmit.</strong><small>State: ${escapeHtml(String(dispatch?.status ?? 'unknown'))}</small>${typeof dispatch?.error === 'string' ? `<small>${escapeHtml(dispatch.error)}</small>` : ''}`
         : `<form method="post" action="/admin/manual-provider-dispatch/${row.kind}/${encodeURIComponent(row.id)}"><select name="provider" required><option value="">Choose provider</option>${providerChoices}</select><button type="submit">Send request</button></form>${dispatchError}`;
@@ -118,7 +118,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     const idValue = req.params.id;
     const id = Array.isArray(idValue) ? idValue[0] : idValue;
     const provider = field(req, 'provider') as ManualDispatchProvider;
-    if (!['techhub', 'abjiktech', 'franceverified'].includes(provider)) return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+provider.');
+    if (!['techhub', 'abjiktech', 'franceverified', 'hubbu'].includes(provider)) return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+provider.');
     try {
       const result = source === 'customer'
         ? await dispatchManualCustomerRequest(id, provider)
@@ -175,7 +175,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     const id = String(req.params.id); const message = field(req, 'message');
     try {
       const tx = await prisma.partnerTransaction.findUnique({ where: { id } });
-      if (!tx || !['techhub', 'abjiktech', 'franceverified'].includes(tx.provider ?? '')) throw new Error('Only a provider request can receive an update.');
+      if (!tx || !['techhub', 'abjiktech', 'franceverified', 'hubbu'].includes(tx.provider ?? '')) throw new Error('Only a provider request can receive an update.');
       await createPartnerRequestUpdate({ transactionId: id, message });
       await logAdminAction({ adminId: admin.id, action: 'SEND_MANUAL_PROVIDER_PARTNER_UPDATE', targetType: 'PartnerTransaction', targetId: id, metadata: { provider: tx.provider, message } });
       return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(`Update sent to partner for ${tx.reference}.`)}`);
@@ -191,7 +191,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     const id = String(req.params.id);
     try {
       const tx = await prisma.partnerTransaction.findUnique({ where: { id } });
-      if (!tx || tx.status !== TransactionStatus.SUCCESS || !['techhub', 'abjiktech', 'franceverified'].includes(tx.provider ?? '')) throw new Error('Only a completed provider request can resend its completion event.');
+      if (!tx || tx.status !== TransactionStatus.SUCCESS || !['techhub', 'abjiktech', 'franceverified', 'hubbu'].includes(tx.provider ?? '')) throw new Error('Only a completed provider request can resend its completion event.');
       const delivery = await resendPartnerTransactionWebhook(tx);
       if (!delivery) throw new Error('The partner has not configured a webhook URL and secret yet.');
       await logAdminAction({ adminId: admin.id, action: 'RESEND_PROVIDER_COMPLETION_TO_PARTNER', targetType: 'PartnerTransaction', targetId: id, metadata: { provider: tx.provider, deliveryStatus: delivery?.status ?? null } });
