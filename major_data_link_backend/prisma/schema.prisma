@@ -856,6 +856,10 @@ model PricingSettings {
   resultPinProvider        String   @default("inventory")
   cableMarkupPercent       Float    @default(0)
   electricityMarkupPercent Float    @default(0)
+  // Provider preference for manual IPE and NIN Validation requests that have
+  // not been dispatched by an admin within the three-minute grace period.
+  manualIpeAutoProvider       String   @default("techhub")
+  manualValidationAutoProvider String  @default("techhub")
   updatedAt                DateTime @updatedAt
 }
 // Conversation state for the WhatsApp data-purchase bot (see

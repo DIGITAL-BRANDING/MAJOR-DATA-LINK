@@ -39,6 +39,8 @@ export async function updatePricingSettings(input: {
   resultPinProvider?: 'alrahuz' | 'bilalsadasub';
   cableMarkupPercent?: number;
   electricityMarkupPercent?: number;
+  manualIpeAutoProvider?: string;
+  manualValidationAutoProvider?: string;
 }) {
   await getPricingSettings(); // ensure the row exists before updating it
   return prisma.pricingSettings.update({
@@ -49,7 +51,9 @@ export async function updatePricingSettings(input: {
       ...(input.dataAirtimeProvider !== undefined ? { dataAirtimeProvider: input.dataAirtimeProvider } : {}),
       ...(input.resultPinProvider !== undefined ? { resultPinProvider: input.resultPinProvider } : {}),
       ...(input.cableMarkupPercent !== undefined ? { cableMarkupPercent: input.cableMarkupPercent } : {}),
-      ...(input.electricityMarkupPercent !== undefined ? { electricityMarkupPercent: input.electricityMarkupPercent } : {})
+      ...(input.electricityMarkupPercent !== undefined ? { electricityMarkupPercent: input.electricityMarkupPercent } : {}),
+      ...(input.manualIpeAutoProvider !== undefined ? { manualIpeAutoProvider: input.manualIpeAutoProvider } : {}),
+      ...(input.manualValidationAutoProvider !== undefined ? { manualValidationAutoProvider: input.manualValidationAutoProvider } : {})
     }
   });
 }

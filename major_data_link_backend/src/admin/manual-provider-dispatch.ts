@@ -12,6 +12,8 @@ import { createPartnerRequestUpdate } from '../services/partner-request-update.s
 import { recoverRefundedFranceVerification } from '../services/partner-verification-recovery.service.js';
 import { koboToNaira } from '../lib/money.js';
 import { resendPartnerTransactionWebhook } from '../services/partner-webhook.service.js';
+import { getPricingSettings, updatePricingSettings } from '../services/pricing-settings.service.js';
+import { manualAutoDispatchProviderOptions } from '../services/manual-provider-auto-dispatch.service.js';
 
 function escapeHtml(value: string) { return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!); }
 function field(req: Request, name: string) {
@@ -53,6 +55,9 @@ function serviceName(metadata: unknown) {
 function providersFor(service: string) {
   return manualDispatchProviders(service).map((provider) => ({ provider, enabled: manualDispatchProviderConfigured(service, provider) }));
 }
+function providerLabel(provider: ManualDispatchProvider) {
+  return provider === 'techhub' ? 'Techhub' : provider === 'abjiktech' ? 'AbjikTech' : provider === 'franceverified' ? 'FranceVerified' : 'Hubbu';
+}
 
 export function registerManualProviderDispatchRoutes(router: Router) {
   router.get('/manual-provider-dispatch', async (req: Request, res) => {
@@ -68,11 +73,12 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     };
     const partnerWhere = { status: { in: activeStatuses }, OR: [where, { type: TransactionType.TIN_SERVICE_REQUEST, provider: null }] };
     const recentWhere = { type: TransactionType.IDENTITY_SERVICE_REQUEST, provider: { in: ['techhub', 'abjiktech', 'franceverified', 'hubbu'] }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } };
-    const [customers, partners, recentCustomers, recentPartners] = await Promise.all([
+    const [customers, partners, recentCustomers, recentPartners, autoSettings] = await Promise.all([
       prisma.transaction.findMany({ where, include: { user: { select: { fullName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),
       prisma.partnerTransaction.findMany({ where: partnerWhere, include: { partner: { select: { businessName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),
       prisma.transaction.findMany({ where: recentWhere, include: { user: { select: { fullName: true, email: true } } }, orderBy: { createdAt: 'desc' }, take: 50 }),
-      prisma.partnerTransaction.findMany({ where: recentWhere, include: { partner: { select: { businessName: true, email: true } }, requestUpdates: { orderBy: { createdAt: 'desc' }, take: 3 } }, orderBy: { createdAt: 'desc' }, take: 50 })
+      prisma.partnerTransaction.findMany({ where: recentWhere, include: { partner: { select: { businessName: true, email: true } }, requestUpdates: { orderBy: { createdAt: 'desc' }, take: 3 } }, orderBy: { createdAt: 'desc' }, take: 50 }),
+      getPricingSettings()
     ]);
     const rows = [
       ...customers.map((row) => ({ ...row, source: 'Customer', owner: row.user.fullName, email: row.user.email, kind: 'customer' as const })),
@@ -81,6 +87,9 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       ...recentPartners.map((row) => ({ ...row, source: 'Partner API', owner: row.partner.businessName, email: row.partner.email, kind: 'partner' as const }))
     ].filter((row, index, all) => (row.type === TransactionType.TIN_SERVICE_REQUEST || providersFor(serviceName(row.metadata)).length > 0) && all.findIndex((candidate) => candidate.id === row.id && candidate.kind === row.kind) === index).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const flash = typeof req.query.flash === 'string' ? escapeHtml(req.query.flash) : '';
+    const ipeProviderOptions = manualAutoDispatchProviderOptions('ipe').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualIpeAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`).join('');
+    const validationProviderOptions = manualAutoDispatchProviderOptions('validation').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualValidationAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`).join('');
+    const autoDispatchSettings = `<section class="settings"><h2>Automatic dispatch after 3 minutes</h2><p class="hint">If no admin dispatches an IPE or NIN Validation request within 3 minutes, the system submits it automatically. For validation types a provider does not support, the system uses the first configured provider that supports that request.</p><form method="post" action="/admin/manual-provider-dispatch/auto-settings"><label>IPE provider<select name="ipeProvider" required>${ipeProviderOptions}</select></label><label>NIN Validation provider<select name="validationProvider" required>${validationProviderOptions}</select></label><button type="submit">Save automatic providers</button></form></section>`;
     const table = rows.length ? rows.map((row) => {
       const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
       const service = serviceName(metadata);
@@ -106,7 +115,25 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       const ipe = typeof metadata.ipe_type === 'string' ? `<small>IPE type: ${escapeHtml(metadata.ipe_type.replace(/_/g, ' '))}</small>` : '';
       return `<tr><td>${escapeHtml(row.source)}</td><td><strong>${escapeHtml(service.replace(/_/g, ' '))}</strong>${ipe}<small>${escapeHtml(row.reference)}</small></td><td>${escapeHtml(row.owner)}<small>${escapeHtml(row.email)}</small></td><td class="identifier">${escapeHtml(displayIdentifier(pii))}</td><td>${escapeHtml(row.createdAt.toLocaleString())}</td><td>${form}</td></tr>`;
     }).join('') : '<tr><td colspan="6" class="empty">No eligible ticket-based requests are waiting for provider dispatch.</td></tr>';
-    return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manual Provider Dispatch</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top{display:flex;justify-content:space-between;align-items:center;gap:16px}.hint{color:#536273}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}.notice{background:#fff8df;border:1px solid #e7d28a;padding:12px;border-radius:8px}table{border-collapse:collapse;width:100%;min-width:1000px;background:#fff;box-shadow:0 1px 4px #0001}th,td{text-align:left;padding:12px;border-bottom:1px solid #e7edf4;vertical-align:top}th{background:#0b2f73;color:#fff}.identifier{font-weight:700;white-space:nowrap;font-family:monospace}small{display:block;color:#5b6878;margin-top:4px}form{display:flex;gap:8px;min-width:240px}select,button{font:inherit;border:1px solid #bdc9d8;border-radius:6px;padding:8px}button{background:#0b2f73;color:white;border:0;font-weight:bold;cursor:pointer}.recovery{color:#9a3412}.empty{text-align:center;padding:30px}</style></head><body><div class="top"><div><h1>Manual Provider Dispatch</h1><p class="hint">Choose a supported provider for manual ticket-based requests such as NIN Validation, BVN Retrieval, IPE Clearance, and Personalization. Partner TIN requests are listed here for manual handling.</p></div><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<p class="notice">Dispatch sends a live request to the selected provider. Requests marked for recovery were accepted upstream or have an uncertain outcome; do not submit them again. TIN currently has no automated provider adapter.</p><div style="overflow-x:auto"><table><thead><tr><th>Source</th><th>Service / reference</th><th>Account</th><th>Identifier</th><th>Submitted</th><th>Provider action</th></tr></thead><tbody>${table}</tbody></table></div></body></html>`);
+    return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manual Provider Dispatch</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top{display:flex;justify-content:space-between;align-items:center;gap:16px}.hint{color:#536273}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}.notice{background:#fff8df;border:1px solid #e7d28a;padding:12px;border-radius:8px}.settings{background:#fff;padding:16px;border:1px solid #dbe3ee;border-radius:10px;margin:18px 0}.settings form{display:flex;gap:12px;align-items:end;flex-wrap:wrap;min-width:0}.settings label{display:grid;gap:6px;font-weight:700}.settings select{min-width:180px}table{border-collapse:collapse;width:100%;min-width:1000px;background:#fff;box-shadow:0 1px 4px #0001}th,td{text-align:left;padding:12px;border-bottom:1px solid #e7edf4;vertical-align:top}th{background:#0b2f73;color:#fff}.identifier{font-weight:700;white-space:nowrap;font-family:monospace}small{display:block;color:#5b6878;margin-top:4px}form{display:flex;gap:8px;min-width:240px}select,button{font:inherit;border:1px solid #bdc9d8;border-radius:6px;padding:8px}button{background:#0b2f73;color:white;border:0;font-weight:bold;cursor:pointer}.recovery{color:#9a3412}.empty{text-align:center;padding:30px}</style></head><body><div class="top"><div><h1>Manual Provider Dispatch</h1><p class="hint">Choose a supported provider for manual ticket-based requests such as NIN Validation, BVN Retrieval, IPE Clearance, and Personalization. Partner TIN requests are listed here for manual handling.</p></div><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<p class="notice">Dispatch sends a live request to the selected provider. Requests marked for recovery were accepted upstream or have an uncertain outcome; do not submit them again. TIN currently has no automated provider adapter.</p>${autoDispatchSettings}<div style="overflow-x:auto"><table><thead><tr><th>Source</th><th>Service / reference</th><th>Account</th><th>Identifier</th><th>Submitted</th><th>Provider action</th></tr></thead><tbody>${table}</tbody></table></div></body></html>`);
+  });
+
+  router.post('/manual-provider-dispatch/auto-settings', async (req: Request, res) => {
+    const admin = req.session?.adminUser as AdminSessionUser | undefined;
+    if (!admin) return res.redirect('/admin/login');
+    if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can change automatic provider settings.');
+    const ipeProvider = field(req, 'ipeProvider') as ManualDispatchProvider;
+    const validationProvider = field(req, 'validationProvider') as ManualDispatchProvider;
+    if (!manualAutoDispatchProviderOptions('ipe').includes(ipeProvider) || !manualAutoDispatchProviderOptions('validation').includes(validationProvider)) {
+      return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+automatic+provider.');
+    }
+    try {
+      await updatePricingSettings({ manualIpeAutoProvider: ipeProvider, manualValidationAutoProvider: validationProvider });
+      await logAdminAction({ adminId: admin.id, action: 'UPDATE_MANUAL_AUTO_DISPATCH_PROVIDERS', targetType: 'PricingSettings', targetId: 'default', metadata: { ipeProvider, validationProvider, gracePeriodMinutes: 3 } });
+      return res.redirect('/admin/manual-provider-dispatch?flash=Automatic+providers+saved.');
+    } catch (error) {
+      return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(error instanceof Error ? error.message : 'Could not save automatic providers.')}`);
+    }
   });
 
   router.post('/manual-provider-dispatch/:source(customer|partner)/:id', async (req: Request, res) => {

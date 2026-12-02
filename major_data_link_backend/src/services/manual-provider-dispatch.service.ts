@@ -118,7 +118,7 @@ async function submitToProvider(service: string, provider: ManualDispatchProvide
   }
 }
 
-async function claimManualDispatch(params: { source: 'customer' | 'partner'; id: string; provider: ManualDispatchProvider }) {
+async function claimManualDispatch(params: { source: 'customer' | 'partner'; id: string; provider: ManualDispatchProvider; automatic?: boolean; preferredProvider?: ManualDispatchProvider }) {
   const isPartner = params.source === 'partner';
   const current = isPartner
     ? await prisma.partnerTransaction.findUnique({ where: { id: params.id } })
@@ -138,10 +138,13 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
   if (!pii) throw new ApiError(422, 'The saved request details could not be decrypted.', 'MANUAL_REQUEST_DATA_MISSING');
 
   const startedAt = new Date().toISOString();
+  const automaticMetadata = params.automatic ? {
+    auto_dispatch: { status: 'sending', attempted_at: startedAt, preferred_provider: params.preferredProvider ?? params.provider, provider: params.provider }
+  } : {};
   // Validate current pricing before contacting a paid provider, so a missing
   // pricing row cannot turn a successful upstream submission into an orphan.
   const price = await getVerificationPrice(service as VerificationServiceKey, { forPartner: isPartner, ...(service === 'IPE_CLEARANCE' ? { ipeType: typeof metadata.ipe_type === 'string' ? metadata.ipe_type as IpeClearanceType : 'inprocessing_error' } : {}) });
-  const claimMetadata = { ...metadata, manual_dispatch: { provider: params.provider, status: 'sending', started_at: startedAt } } as Prisma.InputJsonValue;
+  const claimMetadata = { ...metadata, ...automaticMetadata, manual_dispatch: { provider: params.provider, status: 'sending', started_at: startedAt, ...(params.automatic ? { source: 'automatic' } : {}) } } as Prisma.InputJsonValue;
   const claimWhere = { id: params.id, status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] }, provider: current.provider };
   const claimed = isPartner
     ? await prisma.partnerTransaction.updateMany({ where: claimWhere, data: { provider: 'manual_dispatching', metadata: claimMetadata } })
@@ -157,6 +160,7 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
     const history = Array.isArray(metadata.manual_dispatch_history) ? metadata.manual_dispatch_history : [];
     const updatedMetadata = {
       ...metadata,
+      ...(params.automatic ? { auto_dispatch: { status: 'submitted', attempted_at: startedAt, submitted_at: new Date().toISOString(), preferred_provider: params.preferredProvider ?? params.provider, provider: params.provider } } : {}),
       ticket_id: result.ticketId,
       manual_processing: false,
       manual_dispatch: { provider: params.provider, status: 'submitted', started_at: startedAt, submitted_at: new Date().toISOString() },
@@ -174,11 +178,11 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
     if (accepted) {
       // Keep the dispatch lock if the provider accepted but the local ticket
       // could not be recorded. This prevents a second paid submission.
-      const recoveryMetadata = { ...metadata, manual_dispatch: { provider: params.provider, status: 'accepted_unrecorded', started_at: startedAt, error: message } } as Prisma.InputJsonValue;
+      const recoveryMetadata = { ...metadata, ...automaticMetadata, manual_dispatch: { provider: params.provider, status: 'accepted_unrecorded', started_at: startedAt, error: message } } as Prisma.InputJsonValue;
       if (isPartner) await prisma.partnerTransaction.update({ where: { id: params.id }, data: { provider: 'manual_dispatching', metadata: recoveryMetadata } });
       else await prisma.transaction.update({ where: { id: params.id }, data: { provider: 'manual_dispatching', metadata: recoveryMetadata } });
     } else {
-      const failedMetadata = { ...metadata, manual_dispatch: { provider: params.provider, status: 'failed', started_at: startedAt, error: message } } as Prisma.InputJsonValue;
+      const failedMetadata = { ...metadata, ...(params.automatic ? { auto_dispatch: { status: 'failed', attempted_at: startedAt, preferred_provider: params.preferredProvider ?? params.provider, provider: params.provider, error: message } } : {}), manual_dispatch: { provider: params.provider, status: 'failed', started_at: startedAt, error: message } } as Prisma.InputJsonValue;
       if (isPartner) await prisma.partnerTransaction.update({ where: { id: params.id }, data: { provider: 'manual', metadata: failedMetadata } });
       else await prisma.transaction.update({ where: { id: params.id }, data: { provider: 'manual', metadata: failedMetadata } });
     }
@@ -192,6 +196,10 @@ export function dispatchManualCustomerRequest(id: string, provider: ManualDispat
 
 export function dispatchManualPartnerRequest(id: string, provider: ManualDispatchProvider) {
   return claimManualDispatch({ source: 'partner', id, provider });
+}
+
+export function dispatchManualRequestAutomatically(source: 'customer' | 'partner', id: string, provider: ManualDispatchProvider, preferredProvider: ManualDispatchProvider) {
+  return claimManualDispatch({ source, id, provider, preferredProvider, automatic: true });
 }
 
 export function listManualTicketServices() {

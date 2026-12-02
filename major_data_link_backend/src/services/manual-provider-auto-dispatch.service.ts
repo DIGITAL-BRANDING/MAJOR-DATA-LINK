@@ -1,0 +1,113 @@
+import { TransactionStatus, TransactionType } from '@prisma/client';
+import { prisma } from '../lib/prisma.js';
+import {
+  dispatchManualRequestAutomatically,
+  listManualTicketServices,
+  manualDispatchProviderConfigured,
+  manualDispatchProviders,
+  type ManualDispatchProvider
+} from './manual-provider-dispatch.service.js';
+import { getPricingSettings } from './pricing-settings.service.js';
+
+const GRACE_PERIOD_MS = 3 * 60_000;
+const WORKER_INTERVAL_MS = 15_000;
+const MAX_QUEUE_SCAN = 100;
+type QueueSource = 'customer' | 'partner';
+type Candidate = { id: string; createdAt: Date; metadata: unknown };
+
+function metadataRecord(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+function preferredProvider(value: unknown): ManualDispatchProvider {
+  return value === 'abjiktech' || value === 'franceverified' || value === 'hubbu' || value === 'techhub' ? value : 'techhub';
+}
+
+function pickAvailableProvider(service: string, preferred: ManualDispatchProvider) {
+  const providers = manualDispatchProviders(service);
+  const ordered = [preferred, ...providers.filter((provider) => provider !== preferred)];
+  return ordered.find((provider) => providers.includes(provider) && manualDispatchProviderConfigured(service, provider));
+}
+
+async function fetchCandidates(source: QueueSource, cutoff: Date, service: string): Promise<Candidate[]> {
+  const where = {
+    type: TransactionType.IDENTITY_SERVICE_REQUEST,
+    status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] },
+    createdAt: { lte: cutoff },
+    AND: [
+      { OR: [
+        { provider: 'manual' },
+        { provider: null, metadata: { path: ['manual_processing'], equals: true } }
+      ] },
+      { metadata: { path: ['service'], equals: service } }
+    ]
+  };
+  if (source === 'partner') {
+    return prisma.partnerTransaction.findMany({ where, select: { id: true, createdAt: true, metadata: true }, orderBy: { createdAt: 'asc' }, take: MAX_QUEUE_SCAN });
+  }
+  return prisma.transaction.findMany({ where, select: { id: true, createdAt: true, metadata: true }, orderBy: { createdAt: 'asc' }, take: MAX_QUEUE_SCAN });
+}
+
+async function dispatchDueRequests() {
+  const settings = await getPricingSettings();
+  const services = listManualTicketServices().filter((service) => service === 'IPE_CLEARANCE' || service.startsWith('NIN_VALIDATION_'));
+  const cutoff = new Date(Date.now() - GRACE_PERIOD_MS);
+  const [customerGroups, partnerGroups] = await Promise.all([
+    Promise.all(services.map((service) => fetchCandidates('customer', cutoff, service))),
+    Promise.all(services.map((service) => fetchCandidates('partner', cutoff, service)))
+  ]);
+  const customerRows = customerGroups.flat();
+  const partnerRows = partnerGroups.flat();
+  const preferredIpe = preferredProvider(settings.manualIpeAutoProvider);
+  const preferredValidation = preferredProvider(settings.manualValidationAutoProvider);
+  let submitted = 0;
+
+  for (const [source, rows] of [['customer', customerRows], ['partner', partnerRows]] as const) {
+    for (const row of rows) {
+      const metadata = metadataRecord(row.metadata);
+      const service = typeof metadata.service === 'string' ? metadata.service : '';
+      const isIpe = service === 'IPE_CLEARANCE';
+      const isValidation = service.startsWith('NIN_VALIDATION_');
+      if ((!isIpe && !isValidation) || metadata.auto_dispatch) continue;
+
+      const preferred = isIpe ? preferredIpe : preferredValidation;
+      const provider = pickAvailableProvider(service, preferred);
+      if (!provider) continue; // Keep the request visible for an admin if no eligible provider is configured.
+
+      try {
+        await dispatchManualRequestAutomatically(source, row.id, provider, preferred);
+        submitted += 1;
+        console.info('[manual-auto-dispatch] request submitted after admin grace period', JSON.stringify({ source, reference: row.id, service, preferred_provider: preferred, provider }));
+      } catch (error) {
+        console.error('[manual-auto-dispatch] automatic submission failed; request remains available to admin', JSON.stringify({ source, request_id: row.id, service, provider, error: error instanceof Error ? error.message : 'Unknown error' }));
+      }
+    }
+  }
+  return submitted;
+}
+
+export function startManualProviderAutoDispatchWorker() {
+  let running = false;
+  const run = () => {
+    if (running) return;
+    running = true;
+    void dispatchDueRequests()
+      .catch((error) => console.error('[manual-auto-dispatch] worker run failed', error))
+      .finally(() => { running = false; });
+  };
+  run();
+  const timer = setInterval(run, WORKER_INTERVAL_MS);
+  timer.unref();
+  return () => clearInterval(timer);
+}
+
+export function manualAutoDispatchProviderOptions(family: 'ipe' | 'validation') {
+  const services = listManualTicketServices();
+  const providers = new Set<ManualDispatchProvider>();
+  for (const service of services) {
+    if ((family === 'ipe' && service === 'IPE_CLEARANCE') || (family === 'validation' && service.startsWith('NIN_VALIDATION_'))) {
+      for (const provider of manualDispatchProviders(service)) providers.add(provider);
+    }
+  }
+  return [...providers];
+}

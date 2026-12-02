@@ -46,10 +46,12 @@ async function startServer() {
     const app = createApp();
     const { startPartnerWebhookWorker } = await import('./services/partner-webhook.service.js');
     const { startUserNotificationDeliveryWorker } = await import('./services/notification-delivery.service.js');
+    const { startManualProviderAutoDispatchWorker } = await import('./services/manual-provider-auto-dispatch.service.js');
     const { reconcilePendingPartnerVerificationTickets, reconcileStalePartnerVerificationLookups } = await import('./services/partner-verification.service.js');
     const { reconcileStaleVerificationLookups } = await import('./services/verification.service.js');
     const stopPartnerWebhookWorker = startPartnerWebhookWorker();
     const stopUserNotificationDeliveryWorker = startUserNotificationDeliveryWorker();
+    const stopManualProviderAutoDispatchWorker = startManualProviderAutoDispatchWorker();
     let partnerTicketReconciliationRunning = false;
     const reconcilePartnerTickets = () => {
       if (partnerTicketReconciliationRunning) return;
@@ -122,6 +124,7 @@ async function startServer() {
         server.close(async () => {
           stopPartnerWebhookWorker();
           stopUserNotificationDeliveryWorker();
+          stopManualProviderAutoDispatchWorker();
           clearInterval(partnerTicketTimer);
           await prisma.$disconnect();
           console.log('[server] Server closed, database disconnected');
