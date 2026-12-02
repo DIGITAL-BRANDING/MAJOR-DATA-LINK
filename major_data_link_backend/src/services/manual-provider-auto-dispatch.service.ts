@@ -1,5 +1,7 @@
-import { TransactionStatus, TransactionType } from '@prisma/client';
+import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
+import { ApiError } from '../middleware/error.js';
+import { emailAdminsForAutoDispatchFailure } from './manual-request-admin-email.service.js';
 import {
   dispatchManualRequestAutomatically,
   listManualTicketServices,
@@ -13,20 +15,15 @@ const GRACE_PERIOD_MS = 3 * 60_000;
 const WORKER_INTERVAL_MS = 15_000;
 const MAX_QUEUE_SCAN = 100;
 type QueueSource = 'customer' | 'partner';
-type Candidate = { id: string; createdAt: Date; metadata: unknown };
+type Candidate = { id: string; reference: string; provider: string | null; createdAt: Date; metadata: unknown };
 
 function metadataRecord(value: unknown): Record<string, unknown> {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
 }
 
-function preferredProvider(value: unknown): ManualDispatchProvider {
+function preferredProvider(value: unknown): ManualDispatchProvider | null {
+  if (value === 'none') return null;
   return value === 'abjiktech' || value === 'franceverified' || value === 'hubbu' || value === 'techhub' ? value : 'techhub';
-}
-
-function pickAvailableProvider(service: string, preferred: ManualDispatchProvider) {
-  const providers = manualDispatchProviders(service);
-  const ordered = [preferred, ...providers.filter((provider) => provider !== preferred)];
-  return ordered.find((provider) => providers.includes(provider) && manualDispatchProviderConfigured(service, provider));
 }
 
 async function fetchCandidates(source: QueueSource, cutoff: Date, service: string): Promise<Candidate[]> {
@@ -43,9 +40,28 @@ async function fetchCandidates(source: QueueSource, cutoff: Date, service: strin
     ]
   };
   if (source === 'partner') {
-    return prisma.partnerTransaction.findMany({ where, select: { id: true, createdAt: true, metadata: true }, orderBy: { createdAt: 'asc' }, take: MAX_QUEUE_SCAN });
+    return prisma.partnerTransaction.findMany({ where, select: { id: true, reference: true, provider: true, createdAt: true, metadata: true }, orderBy: { createdAt: 'asc' }, take: MAX_QUEUE_SCAN });
   }
-  return prisma.transaction.findMany({ where, select: { id: true, createdAt: true, metadata: true }, orderBy: { createdAt: 'asc' }, take: MAX_QUEUE_SCAN });
+  return prisma.transaction.findMany({ where, select: { id: true, reference: true, provider: true, createdAt: true, metadata: true }, orderBy: { createdAt: 'asc' }, take: MAX_QUEUE_SCAN });
+}
+
+async function markAutomaticDispatchUnavailable(source: QueueSource, row: Candidate, service: string, provider: ManualDispatchProvider, reason: string) {
+  const metadata = metadataRecord(row.metadata);
+  const data = { metadata: { ...metadata, auto_dispatch: { status: 'not_sent', attempted_at: new Date().toISOString(), preferred_provider: provider, provider, error: reason } } as Prisma.InputJsonValue };
+  const where = { id: row.id, provider: row.provider, status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] } };
+  const updated = source === 'partner'
+    ? await prisma.partnerTransaction.updateMany({ where, data })
+    : await prisma.transaction.updateMany({ where, data });
+  if (!updated.count) return;
+  await emailAdminsForAutoDispatchFailure({
+    source: source === 'customer' ? 'Customer' : 'Partner',
+    reference: row.reference,
+    service,
+    provider,
+    reason,
+    outcomeUncertain: false,
+    attempted: false
+  });
 }
 
 async function dispatchDueRequests() {
@@ -71,15 +87,31 @@ async function dispatchDueRequests() {
       if ((!isIpe && !isValidation) || metadata.auto_dispatch) continue;
 
       const preferred = isIpe ? preferredIpe : preferredValidation;
-      const provider = pickAvailableProvider(service, preferred);
-      if (!provider) continue; // Keep the request visible for an admin if no eligible provider is configured.
+      if (!preferred) continue; // An explicit None setting keeps the request in the admin queue.
+      if (!manualDispatchProviders(service).includes(preferred)) {
+        await markAutomaticDispatchUnavailable(source, row, service, preferred, `The selected provider ${preferred} does not support ${service}.`);
+        continue;
+      }
+      if (!manualDispatchProviderConfigured(service, preferred)) {
+        await markAutomaticDispatchUnavailable(source, row, service, preferred, `The selected provider ${preferred} is not configured for ${service}.`);
+        continue;
+      }
 
       try {
-        await dispatchManualRequestAutomatically(source, row.id, provider, preferred);
+        await dispatchManualRequestAutomatically(source, row.id, preferred, preferred);
         submitted += 1;
-        console.info('[manual-auto-dispatch] request submitted after admin grace period', JSON.stringify({ source, reference: row.id, service, preferred_provider: preferred, provider }));
+        console.info('[manual-auto-dispatch] request submitted after admin grace period', JSON.stringify({ source, reference: row.id, service, provider: preferred }));
       } catch (error) {
-        console.error('[manual-auto-dispatch] automatic submission failed; request remains available to admin', JSON.stringify({ source, request_id: row.id, service, provider, error: error instanceof Error ? error.message : 'Unknown error' }));
+        const reason = error instanceof Error ? error.message : 'Unknown provider error';
+        console.error('[manual-auto-dispatch] selected provider did not complete submission; admin action is required', JSON.stringify({ source, request_id: row.id, service, provider: preferred, error: reason }));
+        await emailAdminsForAutoDispatchFailure({
+          source: source === 'customer' ? 'Customer' : 'Partner',
+          reference: row.reference,
+          service,
+          provider: preferred,
+          reason,
+          outcomeUncertain: error instanceof ApiError && error.code === 'MANUAL_PROVIDER_OUTCOME_UNKNOWN'
+        });
       }
     }
   }

@@ -87,9 +87,9 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       ...recentPartners.map((row) => ({ ...row, source: 'Partner API', owner: row.partner.businessName, email: row.partner.email, kind: 'partner' as const }))
     ].filter((row, index, all) => (row.type === TransactionType.TIN_SERVICE_REQUEST || providersFor(serviceName(row.metadata)).length > 0) && all.findIndex((candidate) => candidate.id === row.id && candidate.kind === row.kind) === index).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const flash = typeof req.query.flash === 'string' ? escapeHtml(req.query.flash) : '';
-    const ipeProviderOptions = manualAutoDispatchProviderOptions('ipe').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualIpeAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`).join('');
-    const validationProviderOptions = manualAutoDispatchProviderOptions('validation').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualValidationAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`).join('');
-    const autoDispatchSettings = `<section class="settings"><h2>Automatic dispatch after 3 minutes</h2><p class="hint">If no admin dispatches an IPE or NIN Validation request within 3 minutes, the system submits it automatically. For validation types a provider does not support, the system uses the first configured provider that supports that request.</p><form method="post" action="/admin/manual-provider-dispatch/auto-settings"><label>IPE provider<select name="ipeProvider" required>${ipeProviderOptions}</select></label><label>NIN Validation provider<select name="validationProvider" required>${validationProviderOptions}</select></label><button type="submit">Save automatic providers</button></form></section>`;
+    const ipeProviderOptions = [`<option value="none" ${autoSettings.manualIpeAutoProvider === 'none' ? 'selected' : ''}>None — leave for admin</option>`, ...manualAutoDispatchProviderOptions('ipe').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualIpeAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`)].join('');
+    const validationProviderOptions = [`<option value="none" ${autoSettings.manualValidationAutoProvider === 'none' ? 'selected' : ''}>None — leave for admin</option>`, ...manualAutoDispatchProviderOptions('validation').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualValidationAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`)].join('');
+    const autoDispatchSettings = `<section class="settings"><h2>Automatic dispatch after 3 minutes</h2><p class="hint">Choose None to keep requests in the admin queue. Otherwise, after 3 minutes the system sends the request only to the selected provider. If it rejects the request or cannot accept it, the system alerts Super Admins and leaves the request for manual review. Validation requests unsupported by the selected provider stay in the admin queue.</p><form method="post" action="/admin/manual-provider-dispatch/auto-settings"><label>IPE provider<select name="ipeProvider" required>${ipeProviderOptions}</select></label><label>NIN Validation provider<select name="validationProvider" required>${validationProviderOptions}</select></label><button type="submit">Save automatic providers</button></form></section>`;
     const table = rows.length ? rows.map((row) => {
       const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
       const service = serviceName(metadata);
@@ -122,9 +122,9 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     const admin = req.session?.adminUser as AdminSessionUser | undefined;
     if (!admin) return res.redirect('/admin/login');
     if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can change automatic provider settings.');
-    const ipeProvider = field(req, 'ipeProvider') as ManualDispatchProvider;
-    const validationProvider = field(req, 'validationProvider') as ManualDispatchProvider;
-    if (!manualAutoDispatchProviderOptions('ipe').includes(ipeProvider) || !manualAutoDispatchProviderOptions('validation').includes(validationProvider)) {
+    const ipeProvider = field(req, 'ipeProvider');
+    const validationProvider = field(req, 'validationProvider');
+    if ((ipeProvider !== 'none' && !manualAutoDispatchProviderOptions('ipe').some((provider) => provider === ipeProvider)) || (validationProvider !== 'none' && !manualAutoDispatchProviderOptions('validation').some((provider) => provider === validationProvider))) {
       return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+automatic+provider.');
     }
     try {

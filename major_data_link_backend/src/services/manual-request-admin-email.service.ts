@@ -110,3 +110,49 @@ export async function emailAdminsForManualRequest(params: {
     console.error('[manual-request-email] could not notify admins about a manual request', error instanceof Error ? error.message : 'unknown error');
   }
 }
+
+/** Alert Super Admins when the single configured automatic-provider attempt needs manual review. */
+export async function emailAdminsForAutoDispatchFailure(params: {
+  source: 'Customer' | 'Partner';
+  reference: string;
+  service: string;
+  provider: string;
+  reason: string;
+  outcomeUncertain: boolean;
+  attempted?: boolean;
+}) {
+  try {
+    const admins = await prisma.adminUser.findMany({ where: { isActive: true, role: 'SUPER_ADMIN' }, select: { email: true } });
+    const recipients = [...new Set(admins.map((admin) => admin.email.trim().toLowerCase()).filter(Boolean))];
+    if (!recipients.length) {
+      console.warn('[manual-auto-dispatch-email] no active Super Admin recipients are configured');
+      return;
+    }
+    const queueUrl = `${env.PUBLIC_WEB_URL.replace(/\/$/, '')}/admin/manual-provider-dispatch`;
+    const message = [
+      'An automatic manual-provider submission needs your attention.',
+      '',
+      `Source: ${params.source}`,
+      `Service: ${params.service.replace(/_/g, ' ')}`,
+      `Reference: ${params.reference}`,
+      `Selected provider: ${params.provider}`,
+      `Provider response: ${params.reason}`,
+      '',
+      params.attempted === false
+        ? 'Automatic dispatch was not attempted because the selected provider is not configured for this request type. Configure it or dispatch this request manually.'
+        : params.outcomeUncertain
+        ? 'The provider may have received the request, but acceptance could not be confirmed. Check the provider dashboard before retrying to avoid a duplicate submission.'
+        : 'The selected provider did not accept the request. No other provider was tried. Review the request and retry it manually from the admin dispatch page.',
+      '',
+      `Open Manual Provider Dispatch: ${queueUrl}`
+    ].join('\n');
+    const result = await sendAdminEmail({ recipients, subject: `Manual provider dispatch needs review (${params.reference})`, message });
+    if (!result.sent || (result.failed ?? 0) > 0) {
+      console.error('[manual-auto-dispatch-email] admin alert was not accepted for every recipient', {
+        sent: result.sent, delivered: result.delivered, failed: result.failed, error: result.error
+      });
+    }
+  } catch (error) {
+    console.error('[manual-auto-dispatch-email] could not notify admins about automatic dispatch failure', error instanceof Error ? error.message : 'unknown error');
+  }
+}

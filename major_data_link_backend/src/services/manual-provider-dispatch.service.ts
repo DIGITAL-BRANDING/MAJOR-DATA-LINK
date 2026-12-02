@@ -67,6 +67,23 @@ function requiredString(pii: Record<string, unknown>, key: string) {
   return value.trim();
 }
 
+function definitiveProviderRejection(raw: unknown) {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const root = raw as Record<string, unknown>;
+  if (root.__classifiedState === 'failure') return true;
+  if (root.__classifiedState === 'unknown' || root.pending === true) return false;
+  const httpStatus = Number(root.__httpStatus);
+  if (Number.isInteger(httpStatus) && httpStatus >= 400 && httpStatus < 500 && httpStatus !== 408 && httpStatus !== 409) return true;
+  const layers = [root, root.data, root.result, root.response].filter((value): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value)));
+  const statuses = layers.flatMap((layer) => [layer.status, layer.state, layer.outcome]).filter((value): value is string => typeof value === 'string').map((value) => value.trim().toLowerCase());
+  if (statuses.some((status) => ['pending', 'processing', 'in_progress', 'in progress', 'queued', 'accepted', 'submitted'].includes(status))) return false;
+  if (layers.some((layer) => layer.success === true || layer.ok === true)) return false;
+  if (layers.some((layer) => layer.success === false || layer.ok === false)) return true;
+  if (statuses.some((status) => ['failed', 'failure', 'error', 'rejected', 'declined'].includes(status))) return true;
+  const messages = layers.flatMap((layer) => [layer.message, layer.error, layer.detail, layer.response_description]).filter((value): value is string => typeof value === 'string').join(' ').toLowerCase();
+  return /insufficient|low balance|not enough balance|balance too low|no record found|not accepted|rejected|invalid|failed|declined|unauthori[sz]ed|forbidden/.test(messages);
+}
+
 async function submitToProvider(service: string, provider: ManualDispatchProvider, metadata: Record<string, unknown>, pii: Record<string, unknown>, reference: string) {
   const { validationType, ipeType } = serviceAndOperational(metadata);
   if (!manualDispatchProviderConfigured(service, provider)) throw new ApiError(422, `${providerDisplayName(provider)} is not configured or does not support this service.`, 'MANUAL_PROVIDER_UNAVAILABLE');
@@ -152,10 +169,15 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
   if (claimed.count !== 1) throw new ApiError(409, 'Another admin is already dispatching this request.', 'MANUAL_REQUEST_DISPATCHING');
 
   let accepted = false;
+  let outcomeUnknown = false;
   try {
     const result = await submitToProvider(service, params.provider, metadata, pii, current.reference);
-    accepted = result.ok || result.accepted === true;
-    if (!result.ok || !result.ticketId) throw new ApiError(502, result.message || 'The provider did not accept this request.', 'MANUAL_PROVIDER_SUBMIT_FAILED');
+    accepted = result.ok || result.accepted === true || result.pending === true;
+    if (!result.ok || !result.ticketId) {
+      const rejected = !accepted && definitiveProviderRejection(result.raw);
+      outcomeUnknown = !accepted && !rejected;
+      throw new ApiError(502, result.message || 'The provider did not accept this request.', rejected ? 'MANUAL_PROVIDER_REJECTED' : 'MANUAL_PROVIDER_OUTCOME_UNKNOWN');
+    }
     const abjikTransactionId = 'transactionId' in result && typeof result.transactionId === 'string' ? result.transactionId : undefined;
     const history = Array.isArray(metadata.manual_dispatch_history) ? metadata.manual_dispatch_history : [];
     const updatedMetadata = {
@@ -175,17 +197,24 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
     return { service, provider: params.provider, ticketId: result.ticketId };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not dispatch this request.';
-    if (accepted) {
+    if (!accepted && !outcomeUnknown && !(error instanceof ApiError && error.code === 'MANUAL_PROVIDER_REJECTED')) {
+      outcomeUnknown = true;
+    }
+    if (accepted || outcomeUnknown) {
       // Keep the dispatch lock if the provider accepted but the local ticket
-      // could not be recorded. This prevents a second paid submission.
-      const recoveryMetadata = { ...metadata, ...automaticMetadata, manual_dispatch: { provider: params.provider, status: 'accepted_unrecorded', started_at: startedAt, error: message } } as Prisma.InputJsonValue;
+      // could not be recorded, or if its response left acceptance uncertain.
+      // Neither case is safe to retry against another paid provider.
+      const recoveryStatus = accepted ? 'accepted_unrecorded' : 'outcome_unknown';
+      const recoveryMetadata = { ...metadata, ...(params.automatic ? { auto_dispatch: { status: recoveryStatus, attempted_at: startedAt, preferred_provider: params.preferredProvider ?? params.provider, provider: params.provider, error: message } } : {}), manual_dispatch: { provider: params.provider, status: recoveryStatus, started_at: startedAt, error: message } } as Prisma.InputJsonValue;
       if (isPartner) await prisma.partnerTransaction.update({ where: { id: params.id }, data: { provider: 'manual_dispatching', metadata: recoveryMetadata } });
       else await prisma.transaction.update({ where: { id: params.id }, data: { provider: 'manual_dispatching', metadata: recoveryMetadata } });
     } else {
-      const failedMetadata = { ...metadata, ...(params.automatic ? { auto_dispatch: { status: 'failed', attempted_at: startedAt, preferred_provider: params.preferredProvider ?? params.provider, provider: params.provider, error: message } } : {}), manual_dispatch: { provider: params.provider, status: 'failed', started_at: startedAt, error: message } } as Prisma.InputJsonValue;
+      const history = Array.isArray(metadata.manual_dispatch_history) ? metadata.manual_dispatch_history : [];
+      const failedMetadata = { ...metadata, ...(params.automatic ? { auto_dispatch: { status: 'provider_rejected', attempted_at: startedAt, preferred_provider: params.preferredProvider ?? params.provider, provider: params.provider, error: message } } : {}), manual_dispatch: { provider: params.provider, status: 'failed', started_at: startedAt, error: message }, manual_dispatch_history: [...history, { provider: params.provider, status: 'rejected', started_at: startedAt, error: message }] } as Prisma.InputJsonValue;
       if (isPartner) await prisma.partnerTransaction.update({ where: { id: params.id }, data: { provider: 'manual', metadata: failedMetadata } });
       else await prisma.transaction.update({ where: { id: params.id }, data: { provider: 'manual', metadata: failedMetadata } });
     }
+    if (accepted || outcomeUnknown) throw new ApiError(502, message, 'MANUAL_PROVIDER_OUTCOME_UNKNOWN');
     throw error;
   }
 }
