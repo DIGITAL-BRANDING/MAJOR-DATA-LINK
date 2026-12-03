@@ -23,16 +23,24 @@ const MODE_INFO: Record<PlanMode, { title: string; description: string; icon: ty
   speedy: { title: 'SPEEDY DATA PLAN', description: 'Fast data bundles with clear plan validity.', icon: Wifi }
 };
 
-type Category = { category: string; count: number };
+type Category = { category: string; count?: number; planCount?: number };
 type Plan = { id: string; name: string; amount: number; validity: string; planType?: string };
 
-function customerPlanName(name: string) {
-  const cleaned = name
-    .replace(/^(?:DATA|SME|PROMO|CORPORATE GIFTING)\s*[-:]\s*/i, '')
+function customerPlanName(name: string, planType?: string) {
+  const categoryPrefix = planType?.trim();
+  const withoutCategory = categoryPrefix && name.toUpperCase().startsWith(`${categoryPrefix.toUpperCase()} -`)
+    ? name.slice(categoryPrefix.length + 3)
+    : name.replace(/^(?:DATA|SME|PROMO|CORPORATE GIFTING)\s*[-:]\s*/i, '');
+  const cleaned = withoutCategory
     .replace(/\b(?:alrahuz|bilal\s*sada\s*sub|bilalsadasub|vtpass)\b/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
   return cleaned || 'Data bundle';
+}
+
+function categoryLabel(category: string) {
+  if (category.toUpperCase() === 'ALL') return 'All';
+  return category.toLowerCase().replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
 export default function BuyDataPage() {
@@ -81,9 +89,8 @@ export default function BuyDataPage() {
       .then((res) => {
         const list = res.data ?? [];
         setCategories(list);
-        // Auto-select the first category, same as the reference UI always
-        // landing on a category (PROMO) rather than an empty "pick one" state.
-        if (list.length > 0) setCategory(list[0].category);
+        // Start on All so the full catalog is visible as soon as it loads.
+        if (list.length > 0) setCategory('ALL');
       })
       .catch(() => setCategories([]))
       .finally(() => setLoadingCategories(false));
@@ -95,9 +102,11 @@ export default function BuyDataPage() {
     setPlanId(null);
     setPlanSearch('');
     setLoadingPlans(true);
+    const query = new URLSearchParams({ provider: providerFor(planMode) });
+    if (category.toUpperCase() !== 'ALL') query.set('category', category);
     api
       .get<{ status: boolean; data: Plan[] }>(
-        `/data/plans/${network}?category=${encodeURIComponent(category)}&provider=${providerFor(planMode)}`
+        `/data/plans/${network}?${query.toString()}`
       )
       .then((res) => setPlans(res.data ?? []))
       .catch(() => setPlans([]))
@@ -308,18 +317,18 @@ export default function BuyDataPage() {
               <p className="font-body text-sm text-ink-600">No plans available for this network right now.</p>
             ) : (
               <div className="-mx-1 flex gap-2 overflow-x-auto px-1 pb-1">
-                {categories.map((c) => (
+                {[{ category: 'ALL', count: categories.reduce((sum, item) => sum + (item.count ?? item.planCount ?? 0), 0) }, ...categories].map((c) => (
                   <button
                     key={c.category}
                     type="button"
-                    onClick={() => setCategory(c.category)}
-                    className={`shrink-0 rounded-full px-4 py-2 font-body text-xs font-bold tracking-wide uppercase transition ${
-                      category === c.category
+                    onClick={() => setCategory(c.category.toUpperCase())}
+                    className={`shrink-0 rounded-full px-4 py-2 font-body text-xs font-bold tracking-wide transition ${
+                      category?.toUpperCase() === c.category.toUpperCase()
                         ? 'bg-gold-500 text-ink'
                         : 'border border-parchment-line bg-cream text-ink-600'
                     }`}
                   >
-                    {c.category}
+                    {categoryLabel(c.category)}{typeof c.count === 'number' && c.count > 0 ? ` · ${c.count}` : typeof c.planCount === 'number' && c.planCount > 0 ? ` · ${c.planCount}` : ''}
                   </button>
                 ))}
               </div>
@@ -360,7 +369,7 @@ export default function BuyDataPage() {
                         planId === p.id ? 'border-gold-500 bg-gold-500/10' : 'border-parchment-line bg-cream'
                       }`}
                     >
-                      <span className="block font-display text-base font-bold text-ink">{customerPlanName(p.name)}</span>
+                      <span className="block font-display text-base font-bold text-ink">{customerPlanName(p.name, p.planType)}</span>
                       <span className="mt-1 block font-body text-sm text-ink-600">Validity: {p.validity}</span>
                       <span className="mt-3 flex items-baseline justify-between gap-2 border-t border-parchment-line pt-2.5 font-body text-sm font-semibold text-ink-600">
                         <span>Price you pay</span><span className="font-mono text-base text-gold-700">₦{p.amount.toLocaleString()}</span>

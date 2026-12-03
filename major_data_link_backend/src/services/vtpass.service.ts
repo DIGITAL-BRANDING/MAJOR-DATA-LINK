@@ -34,8 +34,38 @@ function formatValidity(value?: string) {
   const normalized = value.trim().toLowerCase();
   return normalized.charAt(0).toUpperCase() + normalized.slice(1);
 }
+
+function vtpassDisplayCategory(name: string, validity?: string) {
+  const details = `${name} ${validity ?? ''}`.toLowerCase();
+  if (/\b(broadband\s*router|router)\b/.test(details)) return 'Broadband router';
+  if (/\bdaily\b/.test(details)) return 'Daily';
+  if (/\bweekly\b/.test(details)) return 'Weekly';
+  if (/\bmonthly\b/.test(details)) return 'Monthly';
+
+  const duration = validity?.trim().match(/^(\d+)\s*(hours?|days?|weeks?|months?)$/i);
+  if (duration) {
+    const count = Number(duration[1]);
+    const unit = duration[2].toLowerCase().startsWith('h') ? 'hour'
+      : duration[2].toLowerCase().startsWith('d') ? 'day'
+        : duration[2].toLowerCase().startsWith('w') ? 'week' : 'month';
+    if (unit === 'month') return count === 1 ? 'Monthly' : `${count} months`;
+    if (unit === 'week') return count === 1 ? 'Weekly' : `${count} weeks`;
+    if (unit === 'day') {
+      if (count === 7) return 'Weekly';
+      if (count === 30 || count === 31) return 'Monthly';
+      return `${count} ${count === 1 ? 'day' : 'days'}`;
+    }
+    if (unit === 'hour' && count >= 24) return '1 day';
+    return `${count} ${count === 1 ? 'hour' : 'hours'}`;
+  }
+  if (/\b(promo|awoof|special offer)\b/.test(details)) return 'Promo';
+  if (/\bsme\b/.test(details)) return 'SME';
+  if (/\bcorporate(?:\s+gifting)?\b/.test(details)) return 'Corporate gifting';
+  return 'Data';
+}
 const variationCache = new Map<string, { expiresAt: number; plans: DataPlan[] }>();
 const VARIATION_CACHE_MS = 15 * 60_000;
+const VTPASS_CATEGORY_ORDER = ['DAILY', 'WEEKLY', 'MONTHLY', 'BROADBAND ROUTER', '3 MONTHS', '1 DAY', '2 DAYS'];
 
 export function isConfigured() {
   return Boolean(env.VTPASS_API_KEY && env.VTPASS_PUBLIC_KEY && env.VTPASS_SECRET_KEY);
@@ -117,11 +147,8 @@ export async function getDataPlans(network: string, category?: string) {
     const amount = Number(item.variation_amount);
     if (!planId || !Number.isFinite(amount) || amount <= 0) return [];
     const baseName = String(item.name ?? planId).trim();
-    const categoryName = /\b(promo|awoof|special offer)\b/i.test(baseName) ? 'PROMO'
-      : /\bsme\b/i.test(baseName) ? 'SME'
-      : /\b(corporate gifting|corporate)\b/i.test(baseName) ? 'CORPORATE GIFTING'
-      : 'DATA';
     const validityMatch = baseName.match(/\b(?:\d+\s*(?:hours?|hrs?|days?|weeks?|months?)|daily|weekly|monthly)\b/i);
+    const categoryName = vtpassDisplayCategory(baseName, validityMatch?.[0]);
     const cleanName = baseName
       .replace(validityMatch?.[0] ?? '\u0000', '')
       .replace(/^\s*(?:DATA|PROMO|SME|CORPORATE(?:\s+GIFTING)?)\s*[-:|]?\s*/i, '')
@@ -157,7 +184,14 @@ export async function getDataPlanCategories(network: string) {
     const category = plan.planType ?? 'DATA';
     counts.set(category, (counts.get(category) ?? 0) + 1);
   }
-  return [...counts].map(([category, count]) => ({ category, count }));
+  return [...counts]
+    .sort(([left], [right]) => {
+      const leftIndex = VTPASS_CATEGORY_ORDER.indexOf(left.toUpperCase());
+      const rightIndex = VTPASS_CATEGORY_ORDER.indexOf(right.toUpperCase());
+      return (leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex) -
+        (rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex) || left.localeCompare(right);
+    })
+    .map(([category, count]) => ({ category, count }));
 }
 
 export async function buyData(input: { network: string; planId: string; phone: string; reference: string }) {
