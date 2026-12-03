@@ -23,6 +23,12 @@ describe('scrubProviderBrand', () => {
     }
   });
 
+  it('keeps machine identifiers such as service/price keys intact', () => {
+    for (const key of ['TECHHUB_DATA_TIN', 'TECHHUB_DATA_CAC_BASIC', 'TECHHUB_DATA_BANK_ACCOUNT_MATCH', 'hubbu_download_token']) {
+      expect(scrubProviderBrand(key)).toBe(key);
+    }
+  });
+
   it('leaves large blobs (base64 PDFs) alone and untouched', () => {
     const blob = 'JVBERi0x'.repeat(5000) + 'techhub';
     expect(scrubProviderBrand(blob)).toBe(blob);
@@ -47,5 +53,29 @@ describe('scrubProviderBrandDeep', () => {
     expect(out.createdAt).toBe(when);
     expect(out.pdf).toBe(buf);
     expect(input.message).toBe('Techhub says no'); // original not mutated
+  });
+});
+
+describe('scrubProviderBrandDeep - identifiers the apps depend on', () => {
+  it('keeps price rows addressable by their service key', () => {
+    const rows = [{ service: 'TECHHUB_DATA_CAC_BASIC', label: 'CAC Basic', unitPrice: 150, isActive: true }];
+    expect(scrubProviderBrandDeep(rows)).toEqual(rows);
+  });
+
+  it('keeps service-status keys intact', () => {
+    const rows = [{ service: 'TECHHUB_DATA_TCC', is_active: false }];
+    expect(scrubProviderBrandDeep(rows)).toEqual(rows);
+  });
+
+  it('rewrites the brand inside error codes to PROVIDER_', () => {
+    expect(scrubProviderBrandDeep({ status: false, code: 'HUBBU_OUTCOME_UNKNOWN' }).code).toBe('PROVIDER_OUTCOME_UNKNOWN');
+    expect(scrubProviderBrandDeep({ code: 'TECHHUB_UNREACHABLE' }).code).toBe('PROVIDER_UNREACHABLE');
+    expect(scrubProviderBrandDeep({ code: 'PIN_INCORRECT' }).code).toBe('PIN_INCORRECT');
+  });
+
+  it('does not rewrite the buy-data provider keys the apps send and read back', () => {
+    expect(scrubProviderBrandDeep({ provider: 'alrahuz' }).provider).toBe('alrahuz');
+    expect(scrubProviderBrandDeep({ provider: 'bilalsadasub' }).provider).toBe('bilalsadasub');
+    expect(scrubProviderBrandDeep({ note: 'via Alrahuz' }).note).toBe('via K-TECH');
   });
 });

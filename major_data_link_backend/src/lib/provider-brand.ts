@@ -22,8 +22,15 @@ const BRAND_PATTERN = [
   String.raw`monnify`
 ].join('|');
 
-// Letters on either side mean it is part of a longer word, so leave it alone.
-const BRAND_RE = new RegExp(String.raw`(?<![A-Za-z])(?:${BRAND_PATTERN})(?![A-Za-z])`, 'gi');
+// Letters, digits or an underscore on either side mean it is part of a longer
+// word or of a machine identifier (TECHHUB_DATA_TIN, a price/service key the
+// apps look rows up by), so leave it alone. Rewriting those broke every
+// "Loading price..." lookup, because the key came back as K-TECH_DATA_TIN.
+const BRAND_RE = new RegExp(String.raw`(?<![A-Za-z0-9_])(?:${BRAND_PATTERN})(?![A-Za-z0-9_])`, 'gi');
+// Same names, but allowed to touch an underscore: only used for error `code` values.
+const BRAND_IN_CODE_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:${BRAND_PATTERN})(?![A-Za-z0-9])`, 'gi');
+// App-internal buy-data provider keys that the customer apps themselves send and read back.
+const APP_PROVIDER_KEYS = new Set(['alrahuz', 'bilalsadasub']);
 // A possessive or the old "V2 - AbjikTech" style suffix reads badly once renamed, so tidy those.
 const TIDY_RE = [
   [/\s*[—–-]\s*K-TECH(?=\s*[,)\]]|\s*$)/g, ''], // "NIN Verification V2 - K-TECH" -> "NIN Verification V2"
@@ -52,7 +59,16 @@ export function scrubProviderBrandDeep<T>(value: T, depth = 0): T {
     const proto = Object.getPrototypeOf(value);
     if (proto !== Object.prototype && proto !== null) return value; // class instances: leave to their own toJSON
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = scrubProviderBrandDeep(v, depth + 1);
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      if (typeof v === 'string' && k === 'code' && /^[A-Z0-9_]+$/.test(v)) {
+        // Error codes such as HUBBU_OUTCOME_UNKNOWN: keep them stable and machine-readable, minus the brand.
+        out[k] = v.replace(BRAND_IN_CODE_RE, 'PROVIDER');
+      } else if (typeof v === 'string' && k === 'provider' && APP_PROVIDER_KEYS.has(v.toLowerCase())) {
+        out[k] = v;
+      } else {
+        out[k] = scrubProviderBrandDeep(v, depth + 1);
+      }
+    }
     return out as T;
   }
   return value;

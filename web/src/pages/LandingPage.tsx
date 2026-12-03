@@ -618,6 +618,9 @@ export default function LandingPage() {
           </div>
           <div>
             <h4>{L.footerContactHeading}</h4>
+            <a href={`tel:${CONTACT.supportWhatsapp}`}>
+              <Smartphone size={15} /> 07080913547
+            </a>
             <LiveChatButton
               className="lc-footer-link"
               label={L.footerLiveChat}

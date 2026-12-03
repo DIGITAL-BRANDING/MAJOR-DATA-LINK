@@ -1,0 +1,85 @@
+diff --git a/major_data_link_backend/src/lib/__tests__/provider-brand.test.ts b/major_data_link_backend/src/lib/__tests__/provider-brand.test.ts
+index 3ec4e0f..87adb20 100644
+--- a/major_data_link_backend/src/lib/__tests__/provider-brand.test.ts
++++ b/major_data_link_backend/src/lib/__tests__/provider-brand.test.ts
+@@ -23,6 +23,12 @@ describe('scrubProviderBrand', () => {
+     }
+   });
+ 
++  it('keeps machine identifiers such as service/price keys intact', () => {
++    for (const key of ['TECHHUB_DATA_TIN', 'TECHHUB_DATA_CAC_BASIC', 'TECHHUB_DATA_BANK_ACCOUNT_MATCH', 'hubbu_download_token']) {
++      expect(scrubProviderBrand(key)).toBe(key);
++    }
++  });
++
+   it('leaves large blobs (base64 PDFs) alone and untouched', () => {
+     const blob = 'JVBERi0x'.repeat(5000) + 'techhub';
+     expect(scrubProviderBrand(blob)).toBe(blob);
+@@ -49,3 +55,27 @@ describe('scrubProviderBrandDeep', () => {
+     expect(input.message).toBe('Techhub says no'); // original not mutated
+   });
+ });
++
++describe('scrubProviderBrandDeep - identifiers the apps depend on', () => {
++  it('keeps price rows addressable by their service key', () => {
++    const rows = [{ service: 'TECHHUB_DATA_CAC_BASIC', label: 'CAC Basic', unitPrice: 150, isActive: true }];
++    expect(scrubProviderBrandDeep(rows)).toEqual(rows);
++  });
++
++  it('keeps service-status keys intact', () => {
++    const rows = [{ service: 'TECHHUB_DATA_TCC', is_active: false }];
++    expect(scrubProviderBrandDeep(rows)).toEqual(rows);
++  });
++
++  it('rewrites the brand inside error codes to PROVIDER_', () => {
++    expect(scrubProviderBrandDeep({ status: false, code: 'HUBBU_OUTCOME_UNKNOWN' }).code).toBe('PROVIDER_OUTCOME_UNKNOWN');
++    expect(scrubProviderBrandDeep({ code: 'TECHHUB_UNREACHABLE' }).code).toBe('PROVIDER_UNREACHABLE');
++    expect(scrubProviderBrandDeep({ code: 'PIN_INCORRECT' }).code).toBe('PIN_INCORRECT');
++  });
++
++  it('does not rewrite the buy-data provider keys the apps send and read back', () => {
++    expect(scrubProviderBrandDeep({ provider: 'alrahuz' }).provider).toBe('alrahuz');
++    expect(scrubProviderBrandDeep({ provider: 'bilalsadasub' }).provider).toBe('bilalsadasub');
++    expect(scrubProviderBrandDeep({ note: 'via Alrahuz' }).note).toBe('via K-TECH');
++  });
++});
+diff --git a/major_data_link_backend/src/lib/provider-brand.ts b/major_data_link_backend/src/lib/provider-brand.ts
+index f721127..d93e670 100644
+--- a/major_data_link_backend/src/lib/provider-brand.ts
++++ b/major_data_link_backend/src/lib/provider-brand.ts
+@@ -22,8 +22,15 @@ const BRAND_PATTERN = [
+   String.raw`monnify`
+ ].join('|');
+ 
+-// Letters on either side mean it is part of a longer word, so leave it alone.
+-const BRAND_RE = new RegExp(String.raw`(?<![A-Za-z])(?:${BRAND_PATTERN})(?![A-Za-z])`, 'gi');
++// Letters, digits or an underscore on either side mean it is part of a longer
++// word or of a machine identifier (TECHHUB_DATA_TIN, a price/service key the
++// apps look rows up by), so leave it alone. Rewriting those broke every
++// "Loading price..." lookup, because the key came back as K-TECH_DATA_TIN.
++const BRAND_RE = new RegExp(String.raw`(?<![A-Za-z0-9_])(?:${BRAND_PATTERN})(?![A-Za-z0-9_])`, 'gi');
++// Same names, but allowed to touch an underscore: only used for error `code` values.
++const BRAND_IN_CODE_RE = new RegExp(String.raw`(?<![A-Za-z0-9])(?:${BRAND_PATTERN})(?![A-Za-z0-9])`, 'gi');
++// App-internal buy-data provider keys that the customer apps themselves send and read back.
++const APP_PROVIDER_KEYS = new Set(['alrahuz', 'bilalsadasub']);
+ // A possessive or the old "V2 - AbjikTech" style suffix reads badly once renamed, so tidy those.
+ const TIDY_RE = [
+   [/\s*[—–-]\s*K-TECH(?=\s*[,)\]]|\s*$)/g, ''], // "NIN Verification V2 - K-TECH" -> "NIN Verification V2"
+@@ -52,7 +59,16 @@ export function scrubProviderBrandDeep<T>(value: T, depth = 0): T {
+     const proto = Object.getPrototypeOf(value);
+     if (proto !== Object.prototype && proto !== null) return value; // class instances: leave to their own toJSON
+     const out: Record<string, unknown> = {};
+-    for (const [k, v] of Object.entries(value as Record<string, unknown>)) out[k] = scrubProviderBrandDeep(v, depth + 1);
++    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
++      if (typeof v === 'string' && k === 'code' && /^[A-Z0-9_]+$/.test(v)) {
++        // Error codes such as HUBBU_OUTCOME_UNKNOWN: keep them stable and machine-readable, minus the brand.
++        out[k] = v.replace(BRAND_IN_CODE_RE, 'PROVIDER');
++      } else if (typeof v === 'string' && k === 'provider' && APP_PROVIDER_KEYS.has(v.toLowerCase())) {
++        out[k] = v;
++      } else {
++        out[k] = scrubProviderBrandDeep(v, depth + 1);
++      }
++    }
+     return out as T;
+   }
+   return value;
