@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { koboToNaira } from '../lib/money.js';
 import { prisma } from '../lib/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
+import { ApiError } from '../middleware/error.js';
 import { pinField, requirePinConfirmation } from '../lib/require-pin.js';
 import { providerService, type ProviderPurchaseInput } from '../services/provider.service.js';
 import * as bilalsadasub from '../services/bilalsadasub.service.js';
@@ -39,19 +40,28 @@ async function activeDataAirtimeProvider(): Promise<'alrahuz' | 'bilalsadasub' |
   return settings.dataAirtimeProvider === 'bilalsadasub' || settings.dataAirtimeProvider === 'vtpass' ? settings.dataAirtimeProvider : 'alrahuz';
 }
 
+async function defaultDataPlanProvider(): Promise<'alrahuz' | 'bilalsadasub' | 'vtpass'> {
+  const settings = await getPricingSettings();
+  const preferred = settings.dataAirtimeProvider === 'bilalsadasub' || settings.dataAirtimeProvider === 'vtpass' ? settings.dataAirtimeProvider : 'alrahuz';
+  const enabled = (provider: 'alrahuz' | 'bilalsadasub' | 'vtpass') => provider === 'alrahuz' ? settings.flexyDataEnabled : provider === 'bilalsadasub' ? settings.promoDataEnabled : settings.speedyDataEnabled && vtpass.isConfigured();
+  if (enabled(preferred)) return preferred;
+  const fallback = (['alrahuz', 'bilalsadasub', 'vtpass'] as const).find(enabled);
+  if (!fallback) throw new ApiError(503, 'Data and airtime services are temporarily unavailable.', 'DATA_PROVIDERS_UNAVAILABLE');
+  return fallback;
+}
+
 /**
- * Resolves which provider serves a single data-plan request/purchase. An
- * explicit `provider` from the client - sent by the web/Flutter Buy Data
- * UI's "Promo Plans" (bilalsadasub) vs "Data Plans" (alrahuz) chooser step -
- * always wins, so the customer's own choice is never silently overridden by
- * the admin's global toggle. Falls back to activeDataAirtimeProvider()
- * (PricingSettings.dataAirtimeProvider) when the client doesn't send one,
- * so older app builds and any other caller of these endpoints keep working
- * exactly as before this chooser step existed.
+ * Resolves the plan source requested by the customer UI and rejects it when
+ * the admin has disabled that choice. Legacy callers without an explicit
+ * provider use the configured default when available, then the first enabled
+ * source.
  */
 async function resolveDataProvider(explicit?: string): Promise<'alrahuz' | 'bilalsadasub' | 'vtpass'> {
-  if (explicit === 'alrahuz' || explicit === 'bilalsadasub' || explicit === 'vtpass') return explicit;
-  return activeDataAirtimeProvider();
+  const provider = explicit === 'alrahuz' || explicit === 'bilalsadasub' || explicit === 'vtpass' ? explicit : await defaultDataPlanProvider();
+  const settings = await getPricingSettings();
+  const isEnabled = provider === 'alrahuz' ? settings.flexyDataEnabled : provider === 'bilalsadasub' ? settings.promoDataEnabled : settings.speedyDataEnabled && vtpass.isConfigured();
+  if (!isEnabled) throw new ApiError(503, 'This data plan source is currently not available.', 'DATA_PROVIDER_DISABLED');
+  return provider;
 }
 
 /**
@@ -219,6 +229,15 @@ export async function processProviderPurchase(params: {
     balanceAfter: koboToNaira(refunded.balanceAfterKobo)
   };
 }
+
+vtuRoutes.get('/data/providers', async (_req, res) => {
+  const settings = await getPricingSettings();
+  res.json({ status: true, data: [
+    { id: 'flexy', is_active: settings.flexyDataEnabled },
+    { id: 'promo', is_active: settings.promoDataEnabled },
+    { id: 'speedy', is_active: settings.speedyDataEnabled && vtpass.isConfigured() }
+  ] });
+});
 
 vtuRoutes.get('/data/plans/:network/categories', async (req, res) => {
   const provider = await resolveDataProvider(typeof req.query.provider === 'string' ? req.query.provider : undefined);

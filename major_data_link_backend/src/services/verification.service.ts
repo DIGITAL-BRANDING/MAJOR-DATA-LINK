@@ -1616,6 +1616,7 @@ async function submitAsyncService(params: {
   operational: Record<string, unknown>;
   pii: Record<string, unknown>;
   idempotencyKey?: string;
+  forceManual?: boolean;
   callByProvider: Partial<Record<VerificationProvider, () => Promise<TechhubAsyncSubmitResult>>>;
 }): Promise<AsyncSubmitResult> {
   const price = await getVerificationPrice(params.service);
@@ -1634,7 +1635,7 @@ async function submitAsyncService(params: {
   // Manual routing deliberately does not call an upstream. The paid request
   // remains PENDING for an authorised admin to fulfil from the transaction
   // ledger (where its submitted PII is still encrypted at rest).
-  if (price.provider === 'manual') {
+  if (params.forceManual || price.provider === 'manual') {
     const debit = await debitWallet({
       userId: params.userId, amount: price.unitPrice, type: TransactionType.IDENTITY_SERVICE_REQUEST,
       description: params.description,
@@ -1962,15 +1963,10 @@ export function submitBvnRetrieval(params: {
     operational: {},
     pii: { first_name: params.firstName, last_name: params.lastName, phone_number: params.phoneNumber },
     idempotencyKey: params.idempotencyKey,
-    callByProvider: {
-      techhub: () =>
-        techhubService.submitBvnRetrieval({
-          first_name: params.firstName,
-          last_name: params.lastName,
-          phone_number: params.phoneNumber
-        }),
-      hubbu: () => hubbuService.submit('/bvn/retrieval', { retrieval_method: 'phone', lookup_identifier: params.phoneNumber, first_name: params.firstName, last_name: params.lastName, phone: params.phoneNumber })
-    }
+    forceManual: true,
+    // BVN Retrieval is intentionally queued for an admin to choose a provider
+    // from Manual Provider Dispatch, matching the partner API workflow.
+    callByProvider: {}
   });
 }
 export function checkBvnRetrievalStatus(params: { userId: string; ticketId: string }) {

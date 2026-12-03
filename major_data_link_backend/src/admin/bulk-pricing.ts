@@ -58,16 +58,17 @@ function field(req: Request, name: string): string {
  * buildAdminRouter() in setup.ts, which mounts this), reusing
  * req.session.adminUser the exact way @adminjs/express does internally.
  *
- * Five tools on one page:
- *  1. Provider switch - which upstream (Alrahuz/BilalSadaSub/VTpass) fulfills each
- *     purchase type, plus Cable/Electricity markup %.
- *  2. Default markup (PricingSettings) - the fallback used for any data
+ * Six tools on one page:
+ *  1. Data plan availability - enable or disable each customer-facing plan source.
+ *  2. Provider switch - the default used for airtime and partner API data, plus
+ *     Cable/Electricity markup %.
+ *  3. Default markup (PricingSettings) - the fallback used for any data
  *     plan with no price override of its own.
- *  3. Bulk reprice Data Plans by formula - set sellingPrice = cost + % + ₦
+ *  4. Bulk reprice Data Plans by formula - set sellingPrice = cost + % + ₦
  *     for every plan in a network (or all networks) in one click. Still
  *     the only practical way to touch all 250+ rows at once; for that many
  *     rows a formula beats hand-typing every price.
- *  4 & 5. Manual exact prices - Data Plans / Services - tick a row (or just
+ *  5 & 6. Manual exact prices - Data Plans / Services - tick a row (or just
  *     start typing its new price, which ticks it automatically) and set
  *     its exact Naira price, then save. This is what an admin reaches for
  *     when they know precisely what a handful of services or plans should
@@ -214,6 +215,31 @@ export function registerBulkPricingRoutes(router: Router) {
     } catch (error) {
       console.error('[bulk-pricing] provider-switch update failed:', error);
       res.redirect('/admin/bulk-pricing?flash=' + encodeFlash('error', 'Something went wrong updating the provider switch. Check the server logs.'));
+    }
+  });
+
+  router.post('/bulk-pricing/data-provider-availability', async (req, res) => {
+    const admin = requireFinanceOrSuper(req);
+    if (!admin) return res.redirect('/admin/login');
+    const flexyDataEnabled = field(req, 'flexyDataEnabled') === 'on';
+    const promoDataEnabled = field(req, 'promoDataEnabled') === 'on';
+    const speedyDataEnabled = field(req, 'speedyDataEnabled') === 'on';
+    if (speedyDataEnabled && !vtpass.isConfigured()) {
+      return res.redirect('/admin/bulk-pricing?flash=' + encodeFlash('error', 'Configure VTpass credentials before making Speedy Data Plan available.'));
+    }
+    try {
+      await updatePricingSettings({ flexyDataEnabled, promoDataEnabled, speedyDataEnabled });
+      await logAdminAction({
+        adminId: admin.id,
+        action: 'UPDATE_DATA_PROVIDER_AVAILABILITY',
+        targetType: 'PricingSettings',
+        targetId: 'default',
+        metadata: { flexyDataEnabled, promoDataEnabled, speedyDataEnabled }
+      });
+      res.redirect('/admin/bulk-pricing?flash=' + encodeFlash('success', 'Data plan availability updated.'));
+    } catch (error) {
+      console.error('[bulk-pricing] provider availability update failed:', error);
+      res.redirect('/admin/bulk-pricing?flash=' + encodeFlash('error', 'Could not update data provider availability. Check server logs.'));
     }
   });
 
@@ -427,6 +453,9 @@ function renderPage(params: {
     dataPlanMarkupPercent: number;
     dataPlanMarkupNaira: number;
     dataAirtimeProvider: string;
+    flexyDataEnabled: boolean;
+    promoDataEnabled: boolean;
+    speedyDataEnabled: boolean;
     cableMarkupPercent: number;
     electricityMarkupPercent: number;
   };
@@ -486,6 +515,8 @@ function renderPage(params: {
   .card h2 { font-size: 16px; margin: 0 0 4px; }
   .card p.hint { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
   label { display: block; font-size: 13px; font-weight: 600; margin-bottom: 4px; margin-top: 12px; }
+  label.availability { display: flex; align-items: center; gap: 10px; margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: #FFFDF5; }
+  label.availability input { width: 18px; height: 18px; accent-color: var(--gold-dark); }
   input[type=number], select { width: 100%; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; background: #FFFDF5; }
   .row { display: flex; gap: 12px; }
   .row > div { flex: 1; }
@@ -516,10 +547,21 @@ function renderPage(params: {
   ${flashHtml}
 
   <div class="card">
-    <h2>1. Provider switch</h2>
-    <p class="hint">Choose the upstream for Data and Airtime. VTpass credentials and sandbox/live base URL are configured in the server environment. Result PINs are fulfilled instantly from local stock; Cable TV and Electricity use BilalSadaSub.</p>
+    <h2>1. Customer data plan availability</h2>
+    <p class="hint">Choose which plan sources customers can open. Disabled sources remain visible as “Not Available” on Buy Data and cannot be purchased through the API.</p>
+    <form method="POST" action="/admin/bulk-pricing/data-provider-availability">
+      <label class="availability"><input type="checkbox" name="flexyDataEnabled" ${settings.flexyDataEnabled ? 'checked' : ''}> Flexy Data Plan</label>
+      <label class="availability"><input type="checkbox" name="promoDataEnabled" ${settings.promoDataEnabled ? 'checked' : ''}> Promo Data Plan</label>
+      <label class="availability"><input type="checkbox" name="speedyDataEnabled" ${settings.speedyDataEnabled && vtpass.isConfigured() ? 'checked' : ''}> Speedy Data Plan</label>
+      <button type="submit">Save data plan availability</button>
+    </form>
+  </div>
+
+  <div class="card">
+    <h2>2. Airtime and partner API default provider</h2>
+    <p class="hint">This setting chooses the default for airtime and partner API data purchases. Customer Buy Data choices use the separate availability switches above. VTpass credentials and sandbox/live base URL are configured in the server environment; Cable TV and Electricity use BilalSadaSub.</p>
     <form method="POST" action="/admin/bulk-pricing/provider-switch">
-      <label>Data &amp; Airtime provider</label>
+      <label>Default provider</label>
       <select name="dataAirtimeProvider">
         <option value="alrahuz" ${settings.dataAirtimeProvider === 'alrahuz' ? 'selected' : ''}>Alrahuz</option>
         <option value="bilalsadasub" ${settings.dataAirtimeProvider === 'bilalsadasub' ? 'selected' : ''}>BilalSadaSub</option>
@@ -540,7 +582,7 @@ function renderPage(params: {
   </div>
 
   <div class="card">
-    <h2>2. Default markup</h2>
+    <h2>3. Default markup</h2>
     <p class="hint">Applied automatically to any data plan that has no price set of its own. Takes effect immediately — no redeploy needed.</p>
     <p class="current">Current: ${settings.dataPlanMarkupPercent}% + ₦${settings.dataPlanMarkupNaira}</p>
     <form method="POST" action="/admin/bulk-pricing/default-markup">
@@ -559,7 +601,7 @@ function renderPage(params: {
   </div>
 
   <div class="card">
-    <h2>3. Bulk reprice data plans</h2>
+    <h2>4. Bulk reprice data plans</h2>
     <p class="hint">Sets selling price = provider cost + % + ₦ for every plan in the chosen network (or all networks). Overwrites any price already set on those plans.</p>
     <form method="POST" action="/admin/bulk-pricing/data-plans" onsubmit="return confirm('This overwrites the selling price on every matching data plan. Continue?');">
       <label>Network</label>

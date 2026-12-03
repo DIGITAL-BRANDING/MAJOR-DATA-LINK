@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowLeft, CheckCircle2, Info, ReceiptText, Search, Sparkles, Wifi } from 'lucide-react';
+import { ArrowLeft, CheckCircle2, CircleOff, Info, ReceiptText, Search, Sparkles, Wifi } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { api, ApiError } from '../lib/api';
 import { findLatestTransactionId } from '../lib/receipt';
@@ -13,20 +13,32 @@ const NETWORKS = [
   { code: '9MOBILE', label: '9mobile', bg: 'bg-[#00A99D]', text: 'text-white' },
 ];
 
-// 'promo' -> BilalSadaSub, 'data' -> Alrahuz. Kept as this app-facing
-// 'promo'/'data' pair (not the raw provider name) so the chooser step reads
-// naturally and the provider mapping stays in one place if it ever changes.
-type PlanMode = 'promo' | 'data' | 'vtpass';
+type PlanMode = 'flexy' | 'promo' | 'speedy';
 function providerFor(mode: PlanMode): 'bilalsadasub' | 'alrahuz' | 'vtpass' {
-  return mode === 'promo' ? 'bilalsadasub' : mode === 'vtpass' ? 'vtpass' : 'alrahuz';
+  return mode === 'promo' ? 'bilalsadasub' : mode === 'speedy' ? 'vtpass' : 'alrahuz';
 }
+const MODE_INFO: Record<PlanMode, { title: string; description: string; icon: typeof Wifi }> = {
+  flexy: { title: 'FLEXY DATA PLAN', description: 'Flexible data bundles across supported networks.', icon: Wifi },
+  promo: { title: 'PROMO DATA PLAN', description: 'Discounted and special offer bundles.', icon: Sparkles },
+  speedy: { title: 'SPEEDY DATA PLAN', description: 'Fast data bundles with clear plan validity.', icon: Wifi }
+};
 
 type Category = { category: string; count: number };
 type Plan = { id: string; name: string; amount: number; validity: string; planType?: string };
 
+function customerPlanName(name: string) {
+  const cleaned = name
+    .replace(/^(?:DATA|SME|PROMO|CORPORATE GIFTING)\s*[-:]\s*/i, '')
+    .replace(/\b(?:alrahuz|bilal\s*sada\s*sub|bilalsadasub|vtpass)\b/gi, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return cleaned || 'Data bundle';
+}
+
 export default function BuyDataPage() {
   const navigate = useNavigate();
   const [planMode, setPlanMode] = useState<PlanMode | null>(null);
+  const [providerAvailability, setProviderAvailability] = useState<Record<PlanMode, boolean | null>>({ flexy: null, promo: null, speedy: null });
   const [network, setNetwork] = useState('MTN');
   const [phone, setPhone] = useState('');
 
@@ -45,9 +57,19 @@ export default function BuyDataPage() {
   const [showPin, setShowPin] = useState(false);
   const purchaseKey = useRef<{ fingerprint: string; key: string } | null>(null);
 
+  useEffect(() => {
+    api.get<{ status: boolean; data: { id: PlanMode; is_active: boolean }[] }>('/data/providers')
+      .then((res) => setProviderAvailability({
+        flexy: res.data?.find((item) => item.id === 'flexy')?.is_active ?? false,
+        promo: res.data?.find((item) => item.id === 'promo')?.is_active ?? false,
+        speedy: res.data?.find((item) => item.id === 'speedy')?.is_active ?? false
+      }))
+      .catch(() => setProviderAvailability({ flexy: false, promo: false, speedy: false }));
+  }, []);
+
   // Reload categories whenever network or the promo/data chooser changes
   useEffect(() => {
-    if (!planMode) return;
+    if (!planMode || !providerAvailability[planMode]) return;
     setCategory(null);
     setPlans([]);
     setPlanId(null);
@@ -65,11 +87,11 @@ export default function BuyDataPage() {
       })
       .catch(() => setCategories([]))
       .finally(() => setLoadingCategories(false));
-  }, [network, planMode]);
+  }, [network, planMode, providerAvailability]);
 
   // Reload plans whenever category changes
   useEffect(() => {
-    if (!category || !planMode) return;
+    if (!category || !planMode || !providerAvailability[planMode]) return;
     setPlanId(null);
     setPlanSearch('');
     setLoadingPlans(true);
@@ -80,7 +102,7 @@ export default function BuyDataPage() {
       .then((res) => setPlans(res.data ?? []))
       .catch(() => setPlans([]))
       .finally(() => setLoadingPlans(false));
-  }, [network, category, planMode]);
+  }, [network, category, planMode, providerAvailability]);
 
   const filteredPlans = useMemo(() => {
     const q = planSearch.trim().toLowerCase();
@@ -178,52 +200,31 @@ export default function BuyDataPage() {
           <ArrowLeft size={15} /> Back
         </button>
 
-        <div className="max-w-xl rounded-2xl border border-parchment-line bg-parchment p-5 sm:p-6">
+        <div className="max-w-4xl rounded-2xl border border-parchment-line bg-parchment p-5 shadow-sm sm:p-7">
           <h1 className="font-display text-2xl font-bold text-ink">Buy Data</h1>
-          <p className="mt-1 font-body text-sm text-ink-600">Choose a data provider and plan source</p>
+          <p className="mt-1 font-body text-sm text-ink-600">Choose a data plan source. The provider names are kept behind the scenes.</p>
 
-          <div className="mt-6 grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-            <button
-              type="button"
-              onClick={() => setPlanMode('promo')}
-              className="flex flex-col items-start gap-3 rounded-xl border-2 border-parchment-line bg-cream p-5 text-left transition hover:border-gold-500"
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gold-500/15 text-gold-700">
-                <Sparkles size={20} />
-              </span>
-              <span className="font-display text-base font-bold text-ink">Promo Plans</span>
-              <span className="font-body text-xs text-ink-600">
-                Cheaper, discounted bundles. Availability depends on your number - try your luck.
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPlanMode('data')}
-              className="flex flex-col items-start gap-3 rounded-xl border-2 border-parchment-line bg-cream p-5 text-left transition hover:border-gold-500"
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gold-500/15 text-gold-700">
-                <Wifi size={20} />
-              </span>
-              <span className="font-display text-base font-bold text-ink">Data Plans</span>
-              <span className="font-body text-xs text-ink-600">
-                Regular data bundles across every network - always available.
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setPlanMode('vtpass')}
-              className="flex flex-col items-start gap-3 rounded-xl border-2 border-parchment-line bg-cream p-5 text-left transition hover:border-gold-500"
-            >
-              <span className="flex h-11 w-11 items-center justify-center rounded-full bg-gold-500/15 text-gold-700">
-                <Wifi size={20} />
-              </span>
-              <span className="font-display text-base font-bold text-ink">VTpass Plans</span>
-              <span className="font-body text-xs text-ink-600">
-                Data bundles supplied directly by VTpass across supported networks.
-              </span>
-            </button>
+          <div className="mt-6 grid grid-cols-1 gap-3.5 md:grid-cols-3">
+            {(['flexy', 'promo', 'speedy'] as const).map((mode) => {
+              const info = MODE_INFO[mode];
+              const Icon = providerAvailability[mode] === false ? CircleOff : info.icon;
+              const unavailable = providerAvailability[mode] === false;
+              return <button
+                key={mode}
+                type="button"
+                disabled={unavailable || providerAvailability[mode] === null}
+                onClick={() => setPlanMode(mode)}
+                className={`flex min-h-48 flex-col items-start gap-3 rounded-xl border-2 bg-cream p-5 text-left transition ${unavailable || providerAvailability[mode] === null ? 'cursor-not-allowed border-parchment-line opacity-70' : 'border-parchment-line hover:border-gold-500 hover:shadow-sm'}`}
+                aria-pressed={planMode === mode}
+              >
+                <span className={`flex h-11 w-11 items-center justify-center rounded-full ${unavailable ? 'bg-slate-200 text-slate-500' : 'bg-gold-500/15 text-gold-700'}`}><Icon size={20} /></span>
+                <span className="font-display text-base font-bold text-ink">{info.title}</span>
+                <span className="font-body text-xs leading-relaxed text-ink-600">{info.description}</span>
+                <span className={`mt-auto rounded-full px-2.5 py-1 text-xs font-bold ${unavailable ? 'bg-ember-500/10 text-ember-600' : providerAvailability[mode] === null ? 'bg-slate-100 text-slate-500' : 'bg-success-500/10 text-success-700'}`}>
+                  {unavailable ? 'Not Available · Disabled' : providerAvailability[mode] === null ? 'Checking availability…' : 'Available'}
+                </span>
+              </button>;
+            })}
           </div>
         </div>
       </AppShell>
@@ -239,14 +240,14 @@ export default function BuyDataPage() {
         <ArrowLeft size={15} /> Back
       </button>
 
-      <div className="max-w-xl rounded-2xl border border-parchment-line bg-parchment p-5 sm:p-6">
+      <div className="max-w-4xl rounded-2xl border border-parchment-line bg-parchment p-5 shadow-sm sm:p-7">
         <h1 className="font-display text-2xl font-bold text-ink">
-          {planMode === 'promo' ? 'Buy Data — Promo Plans' : 'Buy Data — Data Plans'}
+          Buy Data — {MODE_INFO[planMode].title}
         </h1>
         <p className="mt-1 font-body text-sm text-ink-600">
           {planMode === 'promo'
-            ? 'Discounted bundles at the lowest prices we offer'
-            : 'Instant data bundles on every network — delivered in seconds'}
+            ? 'Discounted bundles. Your price is shown clearly on each plan.'
+            : 'Choose a bundle and check the final price before confirming.'}
         </p>
 
         {planMode === 'promo' && (
@@ -285,7 +286,22 @@ export default function BuyDataPage() {
           </div>
 
           <div>
-            <StepLabel n={2} label="Category" />
+            <StepLabel n={2} label="Recipient phone number" />
+            <input
+              type="tel"
+              inputMode="numeric"
+              autoComplete="tel-national"
+              value={phone}
+              onChange={(e) => setPhone(e.target.value)}
+              placeholder="e.g. 08012345678"
+              required
+              className="w-full rounded-xl border border-parchment-line bg-cream px-4 py-3 font-body text-base text-ink outline-none focus:border-gold-500"
+            />
+            <p className="mt-1.5 font-body text-xs text-ink-600">Check the number carefully before buying.</p>
+          </div>
+
+          <div>
+            <StepLabel n={3} label="Category" />
             {loadingCategories ? (
               <SkeletonPills />
             ) : categories.length === 0 ? (
@@ -312,7 +328,7 @@ export default function BuyDataPage() {
 
           {category && (
             <div>
-              <StepLabel n={3} label="Pick a data plan" />
+              <StepLabel n={4} label="Choose a data plan" />
 
               {plans.length > 0 && (
                 <div className="relative mb-3">
@@ -334,20 +350,20 @@ export default function BuyDataPage() {
                   {plans.length === 0 ? 'No plans in this category right now.' : 'No plans match your search.'}
                 </p>
               ) : (
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
                   {filteredPlans.map((p) => (
                     <button
                       key={p.id}
                       type="button"
                       onClick={() => setPlanId(p.id)}
-                      className={`rounded-xl border px-3.5 py-3 text-left transition ${
+                      className={`rounded-xl border px-4 py-4 text-left transition ${
                         planId === p.id ? 'border-gold-500 bg-gold-500/10' : 'border-parchment-line bg-cream'
                       }`}
                     >
-                      <span className="block font-display text-base font-bold text-ink">{p.name}</span>
-                      <span className="block font-mono text-[11px] text-ink-600">{p.validity}</span>
-                      <span className="mt-1.5 block font-mono text-sm font-semibold text-gold-700">
-                        ₦{p.amount.toLocaleString()}
+                      <span className="block font-display text-base font-bold text-ink">{customerPlanName(p.name)}</span>
+                      <span className="mt-1 block font-body text-sm text-ink-600">Validity: {p.validity}</span>
+                      <span className="mt-3 flex items-baseline justify-between gap-2 border-t border-parchment-line pt-2.5 font-body text-sm font-semibold text-ink-600">
+                        <span>Price you pay</span><span className="font-mono text-base text-gold-700">₦{p.amount.toLocaleString()}</span>
                       </span>
                     </button>
                   ))}
@@ -355,18 +371,6 @@ export default function BuyDataPage() {
               )}
             </div>
           )}
-
-          <div>
-            <StepLabel n={4} label="Recipient details" />
-            <input
-              type="tel"
-              value={phone}
-              onChange={(e) => setPhone(e.target.value)}
-              placeholder="Phone number"
-              required
-              className="w-full rounded-lg border border-parchment-line bg-cream px-3.5 py-2.5 font-body text-sm text-ink outline-none focus:border-gold-500"
-            />
-          </div>
 
           {error && (
             <div className="rounded-lg bg-ember-500/10 px-3 py-2 font-body text-sm text-ember-600">

@@ -36,6 +36,9 @@ export async function updatePricingSettings(input: {
   dataPlanMarkupPercent?: number;
   dataPlanMarkupNaira?: number;
   dataAirtimeProvider?: 'alrahuz' | 'bilalsadasub' | 'vtpass';
+  flexyDataEnabled?: boolean;
+  promoDataEnabled?: boolean;
+  speedyDataEnabled?: boolean;
   resultPinProvider?: 'alrahuz' | 'bilalsadasub';
   cableMarkupPercent?: number;
   electricityMarkupPercent?: number;
@@ -49,6 +52,9 @@ export async function updatePricingSettings(input: {
       ...(input.dataPlanMarkupPercent !== undefined ? { dataPlanMarkupPercent: input.dataPlanMarkupPercent } : {}),
       ...(input.dataPlanMarkupNaira !== undefined ? { dataPlanMarkupNaira: input.dataPlanMarkupNaira } : {}),
       ...(input.dataAirtimeProvider !== undefined ? { dataAirtimeProvider: input.dataAirtimeProvider } : {}),
+      ...(input.flexyDataEnabled !== undefined ? { flexyDataEnabled: input.flexyDataEnabled } : {}),
+      ...(input.promoDataEnabled !== undefined ? { promoDataEnabled: input.promoDataEnabled } : {}),
+      ...(input.speedyDataEnabled !== undefined ? { speedyDataEnabled: input.speedyDataEnabled } : {}),
       ...(input.resultPinProvider !== undefined ? { resultPinProvider: input.resultPinProvider } : {}),
       ...(input.cableMarkupPercent !== undefined ? { cableMarkupPercent: input.cableMarkupPercent } : {}),
       ...(input.electricityMarkupPercent !== undefined ? { electricityMarkupPercent: input.electricityMarkupPercent } : {}),

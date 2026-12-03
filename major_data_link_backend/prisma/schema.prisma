@@ -844,8 +844,11 @@ model PricingSettings {
   id                       String   @id @default("default")
   dataPlanMarkupPercent    Float    @default(0)
   dataPlanMarkupNaira      Float    @default(0)
+  flexyDataEnabled         Boolean  @default(true)
+  promoDataEnabled         Boolean  @default(true)
+  speedyDataEnabled        Boolean  @default(true)
   // Which upstream provider handles data/airtime purchases right now -
-  // 'alrahuz' or 'bilalsadasub'. Admin-editable at /admin/bulk-pricing.
+  // 'alrahuz', 'bilalsadasub', or 'vtpass'. Admin-editable at /admin/bulk-pricing.
   // (no redeploy needed), read fresh on every purchase/list call so a
   // switch takes effect immediately. Cable/electricity have no Alrahuz
   // equivalent in this codebase at all, so they always go through

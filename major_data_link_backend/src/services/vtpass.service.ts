@@ -20,6 +20,20 @@ type VtpassBody = {
   [key: string]: unknown;
 };
 type Variation = { variation_code?: string; name?: string; variation_amount?: string | number; fixedPrice?: string };
+
+function formatValidity(value?: string) {
+  if (!value) return 'Validity varies';
+  const duration = value.trim().match(/^(\d+)\s*(hours?|hrs?|days?|weeks?|months?)$/i);
+  if (duration) {
+    const count = Number(duration[1]);
+    const unit = duration[2].toLowerCase().startsWith('h') ? 'hour'
+      : duration[2].toLowerCase().startsWith('d') ? 'day'
+        : duration[2].toLowerCase().startsWith('w') ? 'week' : 'month';
+    return `${count} ${unit}${count === 1 ? '' : 's'}`;
+  }
+  const normalized = value.trim().toLowerCase();
+  return normalized.charAt(0).toUpperCase() + normalized.slice(1);
+}
 const variationCache = new Map<string, { expiresAt: number; plans: DataPlan[] }>();
 const VARIATION_CACHE_MS = 15 * 60_000;
 
@@ -107,9 +121,19 @@ export async function getDataPlans(network: string, category?: string) {
       : /\bsme\b/i.test(baseName) ? 'SME'
       : /\b(corporate gifting|corporate)\b/i.test(baseName) ? 'CORPORATE GIFTING'
       : 'DATA';
-    const name = baseName.toUpperCase().startsWith(categoryName) ? baseName : `${categoryName} - ${baseName}`;
     const validityMatch = baseName.match(/\b(?:\d+\s*(?:hours?|hrs?|days?|weeks?|months?)|daily|weekly|monthly)\b/i);
-    return [{ id: planId, name, amount, networkId: NETWORKS[network.trim().toUpperCase()]!.networkId, validity: validityMatch?.[0] ?? 'Validity varies' }];
+    const cleanName = baseName
+      .replace(validityMatch?.[0] ?? '\u0000', '')
+      .replace(/^\s*(?:DATA|PROMO|SME|CORPORATE(?:\s+GIFTING)?)\s*[-:|]?\s*/i, '')
+      // VTpass may include the provider's listed Naira denomination in the
+      // plan name. The card separately shows our final selling price, so keep
+      // the plan identity here and avoid displaying two unexplained prices.
+      .replace(/\b(?:NGN|₦|N)\s*[\d,]+(?:\.\d+)?\b/gi, '')
+      .replace(/\s*[-|:]+\s*/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim() || 'Data bundle';
+    const name = `${categoryName} - ${cleanName}`;
+    return [{ id: planId, name, amount, networkId: NETWORKS[network.trim().toUpperCase()]!.networkId, validity: formatValidity(validityMatch?.[0]) }];
     });
     variationCache.set(cacheKey, { expiresAt: Date.now() + VARIATION_CACHE_MS, plans: raw });
   }

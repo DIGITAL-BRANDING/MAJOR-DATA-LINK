@@ -257,7 +257,7 @@ export default function PartnerApiDocsPage() {
           />
           <AsyncServiceCard
             title="BVN Retrieval by Phone"
-            desc="Submit a BVN retrieval request with the account holder's name and registered phone number. The request enters the admin queue for provider dispatch; use the returned ticket ID to check its status."
+            desc="POST a BVN retrieval request with the account holder's name and registered phone number. It enters Manual Provider Dispatch as pending; an admin selects Techhub or AbjikTech. Use the returned ticket ID with the status endpoint to follow the request."
             submitPath="/verification/bvn/retrieval"
             checkPath="/verification/bvn/retrieval/:ticketId"
             rows={[

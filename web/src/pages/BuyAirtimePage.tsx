@@ -103,19 +103,24 @@ export default function BuyAirtimePage() {
       >
         <ArrowLeft size={15} /> Back
       </button>
-      <h1 className="font-display text-2xl font-bold text-ink">Buy Airtime</h1>
+      <div className="max-w-2xl rounded-2xl border border-parchment-line bg-parchment p-5 shadow-sm sm:p-7">
+      <div className="mb-6">
+        <h1 className="font-display text-2xl font-bold text-ink">Buy Airtime</h1>
+        <p className="mt-1 font-body text-sm text-ink-600">Select the network, confirm the recipient number, then enter the recharge amount.</p>
+      </div>
 
-      <form onSubmit={handleSubmit} className="mt-6 max-w-md space-y-6">
+      <form onSubmit={handleSubmit} className="space-y-6">
         <div>
-          <span className="mb-2 block font-body text-xs font-medium text-ink-600">Network</span>
-          <div className="grid grid-cols-4 gap-2">
+          <span className="mb-2 block font-mono text-[11px] font-bold tracking-widest text-ink-600 uppercase">1 · Network</span>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {NETWORKS.map((n) => (
               <button
                 key={n.code}
                 type="button"
                 onClick={() => setNetwork(n.code)}
-                className={`flex flex-col items-center gap-1.5 rounded-xl border-2 py-3 transition ${
-                  network === n.code ? 'border-gold-500' : 'border-transparent'
+                  aria-pressed={network === n.code}
+                  className={`flex min-h-24 flex-col items-center justify-center gap-2 rounded-xl border-2 bg-cream py-3 transition ${
+                    network === n.code ? 'border-gold-500 shadow-sm' : 'border-parchment-line hover:border-gold-500/50'
                 }`}
               >
                 <span className={`flex h-9 w-9 items-center justify-center rounded-full font-display text-[10px] font-bold ${n.bg} ${n.text}`}>
@@ -128,21 +133,24 @@ export default function BuyAirtimePage() {
         </div>
 
         <label className="block">
-          <span className="mb-1.5 block font-body text-xs font-medium text-ink-600">
-            Phone number
+          <span className="mb-2 block font-mono text-[11px] font-bold tracking-widest text-ink-600 uppercase">
+            2 · Recipient phone number
           </span>
           <input
             type="tel"
+            inputMode="numeric"
+            autoComplete="tel-national"
             value={phone}
             onChange={(e) => setPhone(e.target.value)}
-            placeholder="080..."
+            placeholder="e.g. 08012345678"
             required
-            className="w-full rounded-lg border border-parchment-line bg-parchment px-3.5 py-2.5 font-body text-sm text-ink outline-none focus:border-gold-500"
+            className="w-full rounded-xl border border-parchment-line bg-cream px-4 py-3 font-body text-base text-ink outline-none focus:border-gold-500"
           />
+          <p className="mt-1.5 font-body text-xs text-ink-600">Airtime will be sent to this number.</p>
         </label>
 
         <div>
-          <span className="mb-1.5 block font-body text-xs font-medium text-ink-600">Amount</span>
+          <span className="mb-2 block font-mono text-[11px] font-bold tracking-widest text-ink-600 uppercase">3 · Recharge amount</span>
           <div className="mb-2 flex flex-wrap gap-2">
             {QUICK_AMOUNTS.map((a) => (
               <button
@@ -166,9 +174,15 @@ export default function BuyAirtimePage() {
             onChange={(e) => setAmount(e.target.value)}
             placeholder="Enter amount"
             required
-            className="w-full rounded-lg border border-parchment-line bg-parchment px-3.5 py-2.5 font-mono text-sm text-ink outline-none focus:border-gold-500"
+            className="w-full rounded-xl border border-parchment-line bg-cream px-4 py-3 font-mono text-base text-ink outline-none focus:border-gold-500"
           />
         </div>
+
+        {phone.trim() && amount && Number(amount) > 0 && (
+          <div className="rounded-xl border border-gold-500/30 bg-gold-500/10 px-4 py-3 font-body text-sm text-ink-600">
+            You are recharging <strong className="text-ink">{NETWORKS.find((item) => item.code === network)?.label}</strong> number <strong className="text-ink">{phone.trim()}</strong> with <strong className="text-ink">₦{Number(amount).toLocaleString()}</strong>.
+          </div>
+        )}
 
         {error && (
           <div className="rounded-lg bg-ember-500/10 px-3 py-2 font-body text-sm text-ember-600">
@@ -180,7 +194,7 @@ export default function BuyAirtimePage() {
         <button
           type="submit"
           disabled={isSubmitting || !phone || !amount}
-          className="flex w-full items-center justify-center rounded-lg bg-gold-500 py-3 font-display text-sm font-semibold text-ink transition hover:bg-gold-400 disabled:opacity-50"
+            className="flex w-full items-center justify-center rounded-xl bg-gold-500 py-3.5 font-display text-sm font-semibold text-ink transition hover:bg-gold-400 disabled:cursor-not-allowed disabled:opacity-50"
         >
           {isSubmitting ? (
             <div className="h-4 w-4 animate-spin rounded-full border-2 border-ink border-t-transparent" />
@@ -189,6 +203,7 @@ export default function BuyAirtimePage() {
           )}
         </button>
       </form>
+      </div>
     <PinConfirmDialog open={showPin} onClose={() => setShowPin(false)} onVerified={purchase} /></AppShell>
   );
 }
