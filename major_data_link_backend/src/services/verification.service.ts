@@ -667,9 +667,9 @@ async function purchaseSlip(params: {
   // slip flow actually supports today.
   callByProvider: Partial<Record<VerificationProvider, () => Promise<TechhubSlipResult>>>;
   /**
-   * Phone lookups only: an uncertain (pending) response from one provider also moves
-   * on to the next. These lookups are read-only and the customer is debited once
-   * either way; the uncertain provider call is logged for reconciliation.
+   * When enabled, an uncertain (pending) response from one read-only lookup also
+   * moves on to the next provider. The customer is debited once either way; the
+   * uncertain provider call is still retained in logs for reconciliation.
    */
   fallbackOnPending?: boolean;
   /** Retry the same lookup with another provider after a definitive failure. */
@@ -1462,6 +1462,8 @@ export function purchaseNinByDemographic(params: {
     },
     idempotencyKey: params.idempotencyKey,
     background: params.background,
+    providerOrder: ['techhub', 'abjiktech', 'franceverified', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
       techhub: () =>
         techhubService.ninByDemographic({
@@ -1479,6 +1481,12 @@ export function purchaseNinByDemographic(params: {
         }),
       abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
       hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
+    },
+    retryNoRecordWith: {
+      techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
     }
   });
 }
@@ -1495,14 +1503,18 @@ export function purchaseNinByDemographicV1(params: { userId: string; firstname: 
     idempotencyKey: params.idempotencyKey,
     background: params.background,
     providerOverride: 'techhub',
+    providerOrder: ['techhub', 'abjiktech', 'franceverified', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
-      techhub: () =>
-        techhubService.ninByDemographic({
-          firstname: params.firstname,
-          lastname: params.lastname,
-          dob: params.dob,
-          gender: params.gender
-        })
+      techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
+    },
+    retryNoRecordWith: {
+      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
     }
   });
 }
@@ -1518,8 +1530,18 @@ export function purchaseNinByDemographicV2(params: { userId: string; firstname: 
     idempotencyKey: params.idempotencyKey,
     background: params.background,
     providerOverride: 'abjiktech',
+    providerOrder: ['abjiktech', 'techhub', 'franceverified', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
-      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender })
+      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
+    },
+    retryNoRecordWith: {
+      techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
     }
   });
 }
@@ -1530,7 +1552,18 @@ export function purchaseNinByDemographicV3(params: { userId: string; firstname: 
     description: 'NIN slip by demographic details (V3)', operational: { mode: 'by_demographic' },
     pii: { firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'franceverified',
-    callByProvider: { franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }) }
+    providerOrder: ['franceverified', 'techhub', 'abjiktech', 'hubbu'], fallbackOnPending: true,
+    callByProvider: {
+      franceverified: () => franceverifiedSlipAdapter.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
+    },
+    retryNoRecordWith: {
+      techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
+    }
   });
 }
 
@@ -1561,18 +1594,20 @@ export function purchaseBvnSlip(params: { userId: string; bvn: string; tier: Tec
     pii: { bvn: params.bvn },
     idempotencyKey: params.idempotencyKey,
     background: params.background,
-    // Prefer Techhub for BVN, then check AbjikTech and FranceVerified if no record is found.
-    providerOrder: ['techhub', 'abjiktech', 'franceverified'],
+    // FranceVerified first, then the remaining providers after any unsuccessful response.
+    providerOrder: ['franceverified', 'techhub', 'abjiktech', 'hubbu'],
+    fallbackOnPending: true,
     callByProvider: {
       techhub: () => techhubService.bvnSlip(params.bvn, params.tier),
       abjiktech: () => abjikTechService.bvnSlip(params.bvn, params.tier),
+      franceverified: () => franceverifiedSlipAdapter.bvnSlip(params.bvn, params.tier),
       hubbu: () => hubbuService.verifyBvn(params.bvn, params.tier),
-      franceverified: () => franceverifiedSlipAdapter.bvnSlip(params.bvn, params.tier)
     },
     retryNoRecordWith: {
       techhub: () => techhubService.bvnSlip(params.bvn, params.tier),
       abjiktech: () => abjikTechService.bvnSlip(params.bvn, params.tier),
-      franceverified: () => franceverifiedSlipAdapter.bvnSlip(params.bvn, params.tier)
+      franceverified: () => franceverifiedSlipAdapter.bvnSlip(params.bvn, params.tier),
+      hubbu: () => hubbuService.verifyBvn(params.bvn, params.tier)
     }
   });
 }

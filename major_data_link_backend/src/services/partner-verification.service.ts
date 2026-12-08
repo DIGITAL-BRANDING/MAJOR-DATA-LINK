@@ -3,7 +3,7 @@ import { koboToNaira, nairaToKobo } from '../lib/money.js';
 import { env } from '../config/env.js';
 import { mergeSealedPII, openPII, sealPII } from '../lib/pii.js';
 import { getVerificationPrice, type IpeClearanceType, type VerificationServiceKey, type VerificationProvider } from './verification.service.js';
-import { techhubService, type TechhubBvnTier, type TechhubSlipTier } from './techhub.service.js';
+import { techhubService, type TechhubBvnTier, type TechhubSlipResult, type TechhubSlipTier } from './techhub.service.js';
 import { franceverifiedSlipAdapter } from './franceverified-slip-adapter.service.js';
 import { abjikTechService, abjikTicketService } from './abjiktech.service.js';
 import { hubbuIsConfigured, hubbuService } from './hubbu.service.js';
@@ -26,8 +26,8 @@ export type PartnerAsyncStatusResult = { reference: string; ticketId: string; st
 
 function canTryNextVerificationProvider(result: { ok?: boolean; pending?: boolean; message?: string }, fallbackOnPending = false) {
   // Any definitive rejection/error response may proceed to the next provider.
-  // Pending results and thrown/unknown outcomes are handled separately to
-  // avoid duplicate submissions while a provider may still be processing.
+  // Pending results proceed only for configured read-only lookups, where the
+  // caller explicitly accepts checking another source while this one resolves.
   return result.ok !== true && (fallbackOnPending || result.pending !== true);
 }
 
@@ -38,8 +38,9 @@ const VERIFICATION_REPLAY_GRACE_MS = 120_000;
 const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
 
 /**
- * The order partner lookups try providers, moving on after a confirmed failure:
- * 1 Techhub, 2 AbjikTech, 3 Hubbu, 4 FranceVerified. The version a partner sends
+ * The default order partner lookups try providers, moving on after a failure:
+ * 1 Techhub, 2 AbjikTech, 3 Hubbu, 4 FranceVerified. BVN slips explicitly start
+ * with FranceVerified. The version a partner sends
  * (v1-v4) only selects the PRICE; it no longer changes who is asked first. If an
  * admin points a managed service at a different provider, that one goes first and
  * the rest follow in this order (the executor drops the primary and any provider
@@ -47,7 +48,7 @@ const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
  */
 export const PARTNER_LOOKUP_ORDER = ['techhub', 'abjiktech', 'hubbu', 'franceverified'] as const;
 
-async function callPartnerSlipProvider<T>(service: string, provider: VerificationProvider, reference: string, call: () => Promise<T>): Promise<T> {
+async function callPartnerSlipProvider(service: string, provider: VerificationProvider, reference: string, call: () => Promise<TechhubSlipResult>): Promise<TechhubSlipResult> {
   const startedAt = Date.now();
   try {
     const result = await call();
@@ -58,7 +59,11 @@ async function callPartnerSlipProvider<T>(service: string, provider: Verificatio
     return result;
   } catch (error) {
     console.warn('[partner-verification] provider timing', JSON.stringify({ service, provider, reference, duration_ms: Date.now() - startedAt, outcome: 'error' }));
-    throw error;
+    const message = error instanceof Error ? error.message : 'The provider could not complete the lookup.';
+    // Slip lookups are read-only. Treat upstream errors as a failed attempt
+    // and continue to the next configured provider instead of stranding the
+    // partner request at the first provider.
+    return { ok: false, pending: false, message, raw: { error: message } };
   }
 }
 
@@ -650,13 +655,13 @@ export const partnerVerification = {
   ninByDemographic: (partnerId: string, values: { firstname: string; lastname: string; dob: string; gender?: string }, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: 'NIN_DEMOGRAPHIC', type: TransactionType.NIN_VERIFICATION,
     description: 'NIN slip by demographic details', operational: { mode: 'by_demographic' }, pii: values, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: PARTNER_LOOKUP_ORDER,
+    providerOverride: 'techhub', fallbackProviders: PARTNER_LOOKUP_ORDER, fallbackOnPending: true,
     callByProvider: { techhub: () => techhubService.ninByDemographic(values), abjiktech: () => abjikTechService.ninByDemographic(values), hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: values.firstname, last_name: values.lastname, dob: values.dob, gender: values.gender }), franceverified: () => franceverifiedSlipAdapter.ninByDemographic(values) }
   }),
   bvnSlip: (partnerId: string, bvn: string, tier: TechhubBvnTier, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: ({ premium: 'BVN_SLIP_PREMIUM', standard: 'BVN_SLIP_STANDARD' } as const)[tier], type: TransactionType.BVN_VERIFICATION,
     description: `BVN slip (${tier})`, operational: { tier }, pii: { bvn }, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: PARTNER_LOOKUP_ORDER,
+    providerOverride: 'franceverified', fallbackProviders: ['techhub', 'abjiktech', 'hubbu'], fallbackOnPending: true,
     callByProvider: { techhub: () => techhubService.bvnSlip(bvn, tier), abjiktech: () => abjikTechService.bvnSlip(bvn, tier), hubbu: () => hubbuService.verifyBvn(bvn, tier), franceverified: () => franceverifiedSlipAdapter.bvnSlip(bvn, tier) }
   }),
   submitNinValidation: (partnerId: string, nin: string, validationType: string | undefined, idempotencyKey: string) => {

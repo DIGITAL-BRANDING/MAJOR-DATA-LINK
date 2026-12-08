@@ -30,7 +30,7 @@ export async function createManualResultSlip(params: {
   doc.moveTo(48, 220).lineTo(547, 220).strokeColor('#d8e0eb').stroke();
 
   const detailRows = Object.entries(params.details ?? {})
-    .map(([key, value]) => {
+    .map(([key, value]): readonly [string, string] | null => {
       const normalized = key.toLowerCase().replace(/[^a-z]/g, '');
       const label = normalized === 'nin' || normalized === 'ninnumber' ? 'NIN'
         : normalized === 'bvn' || normalized === 'bvnnumber' ? 'BVN'
