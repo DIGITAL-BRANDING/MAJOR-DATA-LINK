@@ -129,7 +129,7 @@ function transactionPageNumbers(currentPage: number, totalPages: number): Array<
   if (currentPage >= totalPages - 2) return [1, 'start-gap', totalPages - 2, totalPages - 1, totalPages];
   return [1, 'start-gap', currentPage, 'end-gap', totalPages];
 }
-type TransactionDetail = Transaction & { cost: number | null; request_updates: Array<{ id: string; message: string; created_at: string }> };
+type TransactionDetail = Transaction & { cost: number | null; request_updates: Array<{ id: string; message: string; created_at: string }>; completion?: { note: string | null; attachment: { available: boolean; file_name: string; mime_type: string } | null } | null };
 type WebhookConfig = { webhook_url: string | null; configured: boolean };
 type WebhookDelivery = { event_id: string; event: string; status: string; attempts: number; response_status: number | null; last_error: string | null; created_at: string; delivered_at: string | null; next_attempt_at: string | null };
 type WebhookHealth = {
@@ -213,6 +213,7 @@ type PartnerNotice = {
   broadcast_id?: string | null;
   is_persistent_broadcast?: boolean;
   show_as_popup?: boolean;
+  data?: Record<string, unknown> | null;
   created_at?: string;
   image_key?: string | null;
 };
@@ -376,6 +377,12 @@ function PartnerNotificationPopup() {
     setNotice(null);
   };
 
+  const continueFromNotice = () => {
+    const hasReference = Boolean(notice?.data && typeof notice.data.reference === 'string');
+    close();
+    if (hasReference) window.location.assign('/partner-dashboard?view=transactions');
+  };
+
   if (!notice) return null;
   // Same design as the app's PromoPopupDialog (see components/NotificationPopup.tsx).
   const illustration = isPromoIllustrationKey(notice.image_key) ? notice.image_key : null;
@@ -391,8 +398,8 @@ function PartnerNotificationPopup() {
         </header>
         <div className="overflow-y-auto px-5 py-4 sm:px-6"><NotificationMessage body={notice.body} /></div>
         <footer className="shrink-0 border-t border-slate-100 px-5 py-3 sm:px-6">
-          <button type="button" onClick={close} className="w-full rounded-xl bg-[#D4AF37] py-3 text-sm font-bold text-white shadow-sm hover:brightness-95 focus:outline-none focus:ring-2 focus:ring-[#F7C948] sm:w-auto sm:min-w-32">
-            Okay
+          <button type="button" onClick={continueFromNotice} className="w-full rounded-xl bg-[#D4AF37] py-3 text-sm font-bold text-white shadow-sm hover:brightness-95 focus:outline-none focus:ring-2 focus:ring-[#F7C948] sm:w-auto sm:min-w-32">
+            {notice.data && typeof notice.data.reference === 'string' ? 'Continue to Transactions' : 'Okay'}
           </button>
         </footer>
       </section>
@@ -473,6 +480,18 @@ export default function PartnerDashboardPage() {
     } finally {
       setDetailBusy(false);
     }
+  }
+
+  async function downloadPartnerResult(reference: string) {
+    const { access } = getTokens();
+    const response = await fetch(`${PORTAL_BASE}/transactions/${encodeURIComponent(reference)}/result-file`, { headers: access ? { Authorization: `Bearer ${access}` } : {} });
+    if (!response.ok) throw new Error('Could not download this result. Please sign in again and retry.');
+    const url = URL.createObjectURL(await response.blob());
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = selectedTransaction?.completion?.attachment?.file_name ?? `result-${reference}.pdf`;
+    anchor.click();
+    URL.revokeObjectURL(url);
   }
 
   async function exportTransactions() {
@@ -954,6 +973,11 @@ export default function PartnerDashboardPage() {
                     <DetailItem label="Provider reference" value={selectedTransaction.provider_ref ?? '—'} />
                     <DetailItem label="Created" value={new Date(selectedTransaction.created_at).toLocaleString()} />
                   </div>
+                  {selectedTransaction.completion && <section className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                    <h3 className="font-bold text-emerald-900">Completed result</h3>
+                    {selectedTransaction.completion.note && <p className="mt-2 whitespace-pre-wrap text-sm text-slate-700">{selectedTransaction.completion.note}</p>}
+                    {selectedTransaction.completion.attachment?.available && <button type="button" onClick={() => void downloadPartnerResult(selectedTransaction.reference).catch((err) => setError(err instanceof Error ? err.message : 'Could not download result'))} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-emerald-700 px-3 py-2 text-sm font-semibold text-white"><Download size={15} />Download result</button>}
+                  </section>}
                   <div className="mt-6">
                     <h3 className="font-bold">{t('partnerPortal.callsSummary.timeline')}</h3>
                     <div className="mt-3 space-y-3 border-l-2 border-brand-200 pl-4">

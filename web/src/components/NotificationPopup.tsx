@@ -3,6 +3,7 @@ import { api } from '../lib/api';
 import PromoIllustrationBadge, { isPromoIllustrationKey } from './PromoIllustration';
 import NotificationMessage from './NotificationMessage';
 import { X } from 'lucide-react';
+import { useNavigate } from 'react-router-dom';
 
 type NotificationItem = {
   id: string;
@@ -13,6 +14,7 @@ type NotificationItem = {
   broadcast_id?: string | null;
   is_persistent_broadcast?: boolean;
   show_as_popup?: boolean;
+  data?: Record<string, unknown> | null;
   image_key?: string | null;
   created_at?: string;
 };
@@ -43,6 +45,7 @@ type NotificationItem = {
  * which deliberately excludes broadcastId rows for the same reason.
  */
 export default function NotificationPopup() {
+  const navigate = useNavigate();
   const [notice, setNotice] = useState<NotificationItem | null>(null);
   const [hiddenIds, setHiddenIds] = useState<string[]>([]);
 
@@ -58,13 +61,16 @@ export default function NotificationPopup() {
             .filter((item) => Boolean(item.broadcast_id || item.is_persistent_broadcast))
             .sort((a, b) => Date.parse(b.created_at ?? '') - Date.parse(a.created_at ?? ''));
           const newestBroadcast = broadcasts[0];
+          const latestDelivery = items.find((item) => item.show_as_popup && Boolean(item.data && (typeof item.data.deliveryId === 'string' || typeof item.data.delivery_id === 'string')));
 
           // Never fall through from a dismissed/latest broadcast to an older
           // one. Older broadcasts stay in the notification list, but are not
           // allowed to create a sequence of stale popups.
-          const next = newestBroadcast
-            ? (hiddenIds.includes(newestBroadcast.id) ? undefined : newestBroadcast)
-            : items.find((item) => item.show_as_popup && !hiddenIds.includes(item.id));
+          const next = latestDelivery && !hiddenIds.includes(latestDelivery.id)
+            ? latestDelivery
+            : newestBroadcast
+              ? (hiddenIds.includes(newestBroadcast.id) ? undefined : newestBroadcast)
+              : items.find((item) => item.show_as_popup && !hiddenIds.includes(item.id));
           setNotice(next ?? null);
         })
         .catch(() => {
@@ -82,6 +88,13 @@ export default function NotificationPopup() {
     setNotice(null);
   };
 
+  const continueFromNotice = () => {
+    const data = notice?.data;
+    const hasDelivery = Boolean(data && (typeof data.deliveryId === 'string' || typeof data.delivery_id === 'string'));
+    close();
+    if (hasDelivery) navigate('/deliveries');
+  };
+
   if (!notice) return null;
   const illustration = isPromoIllustrationKey(notice.image_key) ? notice.image_key : null;
   return (
@@ -96,8 +109,8 @@ export default function NotificationPopup() {
         </header>
         <div className="overflow-y-auto px-5 py-4 sm:px-6"><NotificationMessage body={notice.body} /></div>
         <footer className="shrink-0 border-t border-slate-100 px-5 py-3 sm:px-6">
-          <button type="button" onClick={close} className="w-full rounded-xl bg-[#D4AF37] py-3 text-sm font-bold text-white shadow-sm hover:brightness-95 focus:outline-none focus:ring-2 focus:ring-[#F7C948] sm:w-auto sm:min-w-32">
-            Okay
+          <button type="button" onClick={continueFromNotice} className="w-full rounded-xl bg-[#D4AF37] py-3 text-sm font-bold text-white shadow-sm hover:brightness-95 focus:outline-none focus:ring-2 focus:ring-[#F7C948] sm:w-auto sm:min-w-32">
+            {notice.data && (typeof notice.data.deliveryId === 'string' || typeof notice.data.delivery_id === 'string') ? 'Okay, open My Deliveries' : 'Okay'}
           </button>
         </footer>
       </section>

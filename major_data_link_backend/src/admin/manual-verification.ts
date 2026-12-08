@@ -4,6 +4,7 @@ import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { mergeSealedPII, openPII } from '../lib/pii.js';
 import { createUserDelivery } from '../services/user-delivery.service.js';
+import { createManualResultSlip } from '../services/manual-result-slip.service.js';
 import { notifyUser } from '../services/notification.service.js';
 import { nanoid } from 'nanoid';
 import { enqueueUserNotificationDelivery } from '../services/notification-delivery.service.js';
@@ -44,24 +45,31 @@ async function sendUpdate(transaction: ManualTransaction, admin: AdminSessionUse
 }
 
 async function completeRequest(transaction: ManualTransaction, admin: AdminSessionUser, note: string, file?: Upload) {
-  let deliveryId: string | undefined;
   const filePath = file?.filepath ?? file?.path;
-  if (filePath) {
-    const bytes = await readFile(filePath);
-    const delivery = await createUserDelivery({ userId: transaction.userId, adminId: admin.id, title: `${serviceLabel(transaction.metadata, transaction.type)} result`, description: note || `Your request is complete. Reference: ${transaction.reference}`, fileName: file?.originalFilename ?? file?.name ?? 'service-result', mimeType: file?.mimetype ?? file?.type ?? 'application/octet-stream', base64: bytes.toString('base64'), reference: transaction.reference });
-    deliveryId = delivery.id;
-  }
   const metadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  const pii = openPII<Record<string, unknown>>(metadata.pii);
+  const serviceTitle = `${serviceLabel(transaction.metadata, transaction.type)} result`;
+  const deliveryBytes = filePath ? await readFile(filePath) : await createManualResultSlip({
+    title: serviceTitle,
+    reference: transaction.reference,
+    message: note || `Your request is complete. Reference: ${transaction.reference}`,
+    status: 'SUCCESS',
+    details: pii
+  });
+  const deliveryFileName = filePath ? file?.originalFilename ?? file?.name ?? 'service-result' : `result-${transaction.reference}.pdf`;
+  const deliveryMime = filePath ? file?.mimetype ?? file?.type ?? 'application/octet-stream' : 'application/pdf';
+  const delivery = await createUserDelivery({ userId: transaction.userId, adminId: admin.id, title: serviceTitle, description: note || `Your request is complete. Reference: ${transaction.reference}`, fileName: deliveryFileName, mimeType: deliveryMime, base64: deliveryBytes.toString('base64'), reference: transaction.reference });
+  const deliveryId = delivery.id;
   await prisma.$transaction(async (tx) => {
     await tx.transaction.update({ where: { id: transaction.id }, data: { status: TransactionStatus.SUCCESS, metadata: { ...metadata, pii: mergeSealedPII(metadata.pii, { ...(note ? { admin_note: note } : {}), ...(deliveryId ? { delivery_id: deliveryId } : {}) }) } as Prisma.InputJsonValue } });
     const notification = await tx.notification.upsert({ where: { dedupeKey: `verification:${transaction.id}:success` }, create: {
       id: nanoid(), userId: transaction.userId, type: 'TRANSACTION', title: `${serviceLabel(transaction.metadata, transaction.type)} complete`,
-      body: deliveryId ? `Your result is ready. Open Deliveries to download it. Reference: ${transaction.reference}` : (note || `Your request is complete. Reference: ${transaction.reference}`),
-      data: { transactionId: transaction.id, reference: transaction.reference, ...(deliveryId ? { deliveryId } : {}) }, dedupeKey: `verification:${transaction.id}:success`
+      body: `Your result is ready in My Deliveries. Reference: ${transaction.reference}`,
+      data: { transactionId: transaction.id, reference: transaction.reference, deliveryId }, dedupeKey: `verification:${transaction.id}:success`, showAsPopup: true
     }, update: {} });
     await enqueueUserNotificationDelivery(tx, notification.id);
   });
-  await emailManualRequestStatus({ source: 'user', requesterId: transaction.userId, reference: transaction.reference, description: transaction.description, status: 'SUCCESS', note: note || (deliveryId ? 'Your result is ready. Open Deliveries to download it.' : undefined) });
+  await emailManualRequestStatus({ source: 'user', requesterId: transaction.userId, reference: transaction.reference, description: transaction.description, status: 'SUCCESS', note: note || 'Your result is ready in My Deliveries.', attachment: { filename: deliveryFileName, content: deliveryBytes, contentType: deliveryMime } });
   await logAdminAction({ adminId: admin.id, action: 'COMPLETE_MANUAL_VERIFICATION_WITH_DELIVERY', targetType: 'Transaction', targetId: transaction.id, metadata: { reference: transaction.reference, deliveryId: deliveryId ?? null } });
 }
 

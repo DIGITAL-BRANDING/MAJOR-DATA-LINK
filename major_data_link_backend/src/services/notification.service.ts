@@ -140,12 +140,13 @@ export async function notifyUser(params: {
   body: string;
   data?: Prisma.InputJsonValue;
   dedupeKey?: string;
+  showAsPopup?: boolean;
 }) {
   const notification = params.dedupeKey
     ? await prisma.notification.upsert({ where: { dedupeKey: params.dedupeKey }, create: {
-        id: nanoid(), userId: params.userId, type: params.type, title: params.title, body: params.body, data: params.data, dedupeKey: params.dedupeKey
+        id: nanoid(), userId: params.userId, type: params.type, title: params.title, body: params.body, data: params.data, dedupeKey: params.dedupeKey, showAsPopup: params.showAsPopup ?? false
       }, update: {} })
-    : await prisma.notification.create({ data: { id: nanoid(), userId: params.userId, type: params.type, title: params.title, body: params.body, data: params.data } });
+    : await prisma.notification.create({ data: { id: nanoid(), userId: params.userId, type: params.type, title: params.title, body: params.body, data: params.data, showAsPopup: params.showAsPopup ?? false } });
 
   if (!params.dedupeKey) {
     const devices = await prisma.deviceToken.findMany({ where: { userId: params.userId }, select: { token: true } });

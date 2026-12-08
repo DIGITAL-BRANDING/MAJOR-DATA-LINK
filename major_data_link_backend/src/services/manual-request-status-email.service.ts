@@ -1,5 +1,5 @@
 import { prisma } from '../lib/prisma.js';
-import { sendAdminEmail } from '../lib/email.js';
+import { sendAdminEmail, type EmailAttachment } from '../lib/email.js';
 
 type RequestSource = 'user' | 'partner';
 type RequestStatus = 'SUCCESS' | 'FAILED' | 'PROCESSING' | 'PENDING' | 'REVERSED';
@@ -12,6 +12,7 @@ export async function emailManualRequestStatus(params: {
   description: string;
   status: RequestStatus | string;
   note?: string;
+  attachment?: EmailAttachment;
 }) {
   try {
     const requester = params.source === 'user'
@@ -47,7 +48,8 @@ export async function emailManualRequestStatus(params: {
     const result = await sendAdminEmail({
       recipients: [email],
       subject: `Request update: ${statusLabel} (${params.reference})`,
-      message
+      message,
+      ...(params.attachment ? { attachments: [params.attachment] } : {})
     });
     if (!result.sent) console.error(`[manual-request-email] could not email ${params.source} for ${params.reference}: ${result.error ?? 'send failed'}`);
   } catch (error) {

@@ -4,8 +4,9 @@ import { prisma } from '../lib/prisma.js';
 import { openPII, mergeSealedPII } from '../lib/pii.js';
 import { ApiError } from '../middleware/error.js';
 import { completePartnerPurchase, reversePartnerPurchase } from './partner-wallet.service.js';
-import { enqueuePartnerRequestUpdateWebhook, deliverDuePartnerWebhooks } from './partner-webhook.service.js';
+import { enqueuePartnerRequestUpdateWebhook, deliverDuePartnerWebhooks, resendPartnerTransactionWebhook } from './partner-webhook.service.js';
 import { emailManualRequestStatus } from './manual-request-status-email.service.js';
+import { createManualResultSlip } from './manual-result-slip.service.js';
 
 /**
  * Every manual/non-instant service a partner can submit (see
@@ -80,14 +81,21 @@ export async function completePartnerManualRequest(params: {
   }
 
   const existingMetadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
-  let completionMetadata: Record<string, unknown> | undefined;
-  if (params.fileBase64 || params.note) {
-    const sealed = mergeSealedPII(existingMetadata.pii, {
-      ...(params.fileBase64 ? { delivered_file_base64: params.fileBase64, delivered_file_name: params.fileName ?? 'document', delivered_file_mime: params.fileMime ?? 'application/octet-stream' } : {}),
-      ...(params.note ? { admin_note: params.note } : {})
-    });
-    completionMetadata = { pii: sealed };
-  }
+  const requestDetails = decryptPartnerManualPII(transaction);
+  const title = `${transaction.description} result`;
+  const fileBytes = params.fileBase64
+    ? Buffer.from(params.fileBase64.replace(/^data:[^;]+;base64,/, ''), 'base64')
+    : await createManualResultSlip({ title, reference: transaction.reference, message: params.note, status: 'SUCCESS', details: requestDetails });
+  const fileBase64 = fileBytes.toString('base64');
+  const fileName = params.fileBase64 ? params.fileName ?? 'document' : `result-${transaction.reference}.pdf`;
+  const fileMime = params.fileBase64 ? params.fileMime ?? 'application/octet-stream' : 'application/pdf';
+  const sealed = mergeSealedPII(existingMetadata.pii, {
+    delivered_file_base64: fileBase64,
+    delivered_file_name: fileName,
+    delivered_file_mime: fileMime,
+    ...(params.note ? { admin_note: params.note } : {})
+  });
+  const completionMetadata: Record<string, unknown> = { pii: sealed };
 
   // No real upstream provider for any of these - 'manual' plus whatever
   // costKobo was already captured at submit time (NIN/BVN Modification, CAC,
@@ -101,10 +109,10 @@ export async function completePartnerManualRequest(params: {
     partnerId: transaction.partnerId,
     type: 'TRANSACTION',
     title: 'Request completed',
-    body: `${transaction.description} (${transaction.reference}) is complete. Open your portal to view the result.`,
-    data: { reference: transaction.reference }
+    body: `${transaction.description} (${transaction.reference}) is complete. Open Transactions in your portal to view the result.`,
+    data: { reference: transaction.reference, status: 'success' }
   });
-  await emailManualRequestStatus({ source: 'partner', requesterId: transaction.partnerId, reference: transaction.reference, description: transaction.description, status: 'SUCCESS', note: params.note });
+  await emailManualRequestStatus({ source: 'partner', requesterId: transaction.partnerId, reference: transaction.reference, description: transaction.description, status: 'SUCCESS', note: params.note, attachment: { filename: fileName, content: fileBytes, contentType: fileMime } });
   return prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
 }
 
@@ -158,13 +166,25 @@ export async function declinePartnerManualRequest(params: { transactionId: strin
     throw new ApiError(422, 'Only an active request can be declined', 'INVALID_STATUS');
   }
   await reversePartnerPurchase(transaction.id, params.reason);
+  const transactionMetadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  const requestDetails = decryptPartnerManualPII(transaction);
+  const fileBytes = await createManualResultSlip({ title: `${transaction.description} result`, reference: transaction.reference, message: params.reason, status: 'FAILED', details: requestDetails });
+  const fileName = `result-${transaction.reference}.pdf`;
+  const sealed = mergeSealedPII(transactionMetadata.pii, { delivered_file_base64: fileBytes.toString('base64'), delivered_file_name: fileName, delivered_file_mime: 'application/pdf', admin_note: params.reason });
+  await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: { ...transactionMetadata, pii: sealed } as Prisma.InputJsonValue } });
+  try {
+    const updatedTransaction = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
+    await resendPartnerTransactionWebhook(updatedTransaction);
+  } catch (error) {
+    console.error('[partner-manual-request] failure result webhook could not be queued', transaction.reference, error);
+  }
   notifyPartnerSafely({
     partnerId: transaction.partnerId,
     type: 'TRANSACTION',
     title: 'Request declined and refunded',
     body: `${transaction.description} (${transaction.reference}) was declined: ${params.reason}. The amount has been refunded to your wallet.`,
-    data: { reference: transaction.reference }
+    data: { reference: transaction.reference, status: 'reversed' }
   });
-  await emailManualRequestStatus({ source: 'partner', requesterId: transaction.partnerId, reference: transaction.reference, description: transaction.description, status: 'REVERSED', note: params.reason });
+  await emailManualRequestStatus({ source: 'partner', requesterId: transaction.partnerId, reference: transaction.reference, description: transaction.description, status: 'REVERSED', note: params.reason, attachment: { filename: fileName, content: fileBytes, contentType: 'application/pdf' } });
   return prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
 }

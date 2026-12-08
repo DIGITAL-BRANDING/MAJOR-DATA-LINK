@@ -754,7 +754,7 @@ partnerPortalRoutes.get('/transactions/:reference', requirePartnerSession, async
       request_updates: transaction.requestUpdates.map((update) => ({ id: update.id, message: update.message, created_at: update.createdAt.toISOString() })),
       ...(isAdminManageablePartnerRequest(transaction) ? (() => {
         const pii = decryptPartnerManualPII(transaction) ?? {};
-        return { completion: transaction.status === TransactionStatus.SUCCESS ? {
+        return { completion: transaction.status !== TransactionStatus.PENDING && transaction.status !== TransactionStatus.PROCESSING ? {
           note: typeof pii.admin_note === 'string' ? pii.admin_note : null,
           attachment: typeof pii.delivered_file_base64 === 'string' ? { available: true, file_name: typeof pii.delivered_file_name === 'string' ? pii.delivered_file_name : 'document', mime_type: typeof pii.delivered_file_mime === 'string' ? pii.delivered_file_mime : 'application/octet-stream' } : null,
           details: Object.fromEntries(Object.entries(pii).filter(([key, value]) => !key.includes('base64') && key !== 'admin_note' && key !== 'delivered_file_name' && key !== 'delivered_file_mime' && key !== 'submit_raw' && key !== 'check_raw' && key !== 'response' && key !== 'user_data' && typeof value !== 'object')),
@@ -763,4 +763,20 @@ partnerPortalRoutes.get('/transactions/:reference', requirePartnerSession, async
       })() : {})
     }
   });
+});
+
+partnerPortalRoutes.get('/transactions/:reference/result-file', requirePartnerSession, async (req, res) => {
+  const reference = Array.isArray(req.params.reference) ? req.params.reference[0] : req.params.reference;
+  const transaction = await prisma.partnerTransaction.findFirst({ where: { partnerId: req.partner!.id, reference } });
+  if (!transaction || transaction.status === TransactionStatus.PENDING || transaction.status === TransactionStatus.PROCESSING || !isAdminManageablePartnerRequest(transaction)) {
+    throw new ApiError(404, 'Completed result file not found', 'RESULT_FILE_NOT_FOUND');
+  }
+  const pii = decryptPartnerManualPII(transaction) ?? {};
+  if (typeof pii.delivered_file_base64 !== 'string') throw new ApiError(404, 'Completed result file not found', 'RESULT_FILE_NOT_FOUND');
+  const mime = ['application/pdf', 'image/png', 'image/jpeg', 'text/plain', 'application/msword', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'].includes(String(pii.delivered_file_mime)) ? String(pii.delivered_file_mime) : 'application/octet-stream';
+  const name = typeof pii.delivered_file_name === 'string' ? pii.delivered_file_name.replace(/[\\/\r\n"']/g, '_') : 'result';
+  const bytes = Buffer.from(pii.delivered_file_base64.replace(/^data:[^;]+;base64,/, ''), 'base64');
+  if (!bytes.length || bytes.length > 10 * 1024 * 1024) throw new ApiError(404, 'Completed result file not found', 'RESULT_FILE_NOT_FOUND');
+  res.set({ 'Cache-Control': 'private, no-store', 'Content-Type': mime, 'Content-Disposition': `attachment; filename="${name}"` });
+  res.send(bytes);
 });
