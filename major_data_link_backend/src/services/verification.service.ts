@@ -1362,7 +1362,7 @@ export function purchaseNinVerificationV3(params: { userId: string; nin: string;
     providerOverride: 'franceverified',
     callByProvider: {
       franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal'),
-      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier === 'smart' || params.tier === 'portrait' ? 'premium' : params.tier)
     }
   });
 }

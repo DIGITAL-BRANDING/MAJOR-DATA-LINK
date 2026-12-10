@@ -78,7 +78,6 @@ export class VerifyPlatformService {
   submitBvnRetrieval(phone: string, firstName: string, lastName: string) { return this.submit('bvn_retrieval', { phone, first_name: firstName, last_name: lastName }, 'transaction_id'); }
   checkBvnRetrieval(id: string) { return this.check('bvn_retrieval_status', id); }
   submitIpe(trackingID: string) { return this.submit('ipe', { trackingID }, 'tracking_id'); }
-  checkIpe(trackingID: string) { return this.check('ipe_status', trackingID, 'trackingID'); }
   async submitIpeModification(trackingID: string) {
     const result = await this.submit('ipe_modification', { trackingID }, 'tracking_id');
     return { ...result, ticketId: result.ticketId ? `IPMOD-${result.ticketId}` : undefined };
