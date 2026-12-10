@@ -9,23 +9,25 @@ import { getVerificationPrice, type IpeClearanceType, type VerificationServiceKe
 import { submitNinValidationFV } from './franceverified-nin-validation-adapter.service.js';
 import { submitIpeClearanceFV } from './franceverified-ipe-adapter.service.js';
 import { hubbuIsConfigured, hubbuService } from './hubbu.service.js';
+import { isProviderEnabled } from './provider-settings.service.js';
+import { verifyPlatformService } from './verifyplatform.service.js';
 
-export type ManualDispatchProvider = 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu';
+export type ManualDispatchProvider = 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'verifyplatform';
 type Capabilities = Partial<Record<ManualDispatchProvider, true>>;
 
 const SERVICE_PROVIDERS: Record<string, Capabilities> = {
   NIN_DELINKING: { techhub: true },
-  NIN_VALIDATION_GENERAL: { techhub: true, franceverified: true },
-  NIN_VALIDATION_NO_RECORD: { techhub: true, abjiktech: true, franceverified: true },
-  NIN_VALIDATION_BANK: { techhub: true, abjiktech: true, franceverified: true },
-  NIN_VALIDATION_MODIFICATION: { techhub: true, abjiktech: true, franceverified: true },
-  NIN_VALIDATION_PHOTO_ERROR: { techhub: true, abjiktech: true, franceverified: true },
-  NIN_VALIDATION_VNIN: { techhub: true, franceverified: true },
-  NIN_VALIDATION_SIM: { techhub: true },
-  NIN_VALIDATION_UPDATE_RECORDS: { techhub: true },
-  NIN_PERSONALIZATION: { techhub: true, abjiktech: true },
-  BVN_RETRIEVAL: { techhub: true, abjiktech: true },
-  IPE_CLEARANCE: { techhub: true, abjiktech: true, franceverified: true, hubbu: true }
+  NIN_VALIDATION_GENERAL: { techhub: true, franceverified: true, verifyplatform: true },
+  NIN_VALIDATION_NO_RECORD: { techhub: true, abjiktech: true, franceverified: true, verifyplatform: true },
+  NIN_VALIDATION_BANK: { techhub: true, abjiktech: true, franceverified: true, verifyplatform: true },
+  NIN_VALIDATION_MODIFICATION: { techhub: true, abjiktech: true, franceverified: true, verifyplatform: true },
+  NIN_VALIDATION_PHOTO_ERROR: { techhub: true, abjiktech: true, franceverified: true, verifyplatform: true },
+  NIN_VALIDATION_VNIN: { techhub: true, franceverified: true, verifyplatform: true },
+  NIN_VALIDATION_SIM: { techhub: true, verifyplatform: true },
+  NIN_VALIDATION_UPDATE_RECORDS: { techhub: true, verifyplatform: true },
+  NIN_PERSONALIZATION: { techhub: true, abjiktech: true, verifyplatform: true },
+  BVN_RETRIEVAL: { techhub: true, abjiktech: true, verifyplatform: true },
+  IPE_CLEARANCE: { techhub: true, abjiktech: true, franceverified: true, hubbu: true, verifyplatform: true }
 };
 
 export function manualDispatchProviders(service: string): ManualDispatchProvider[] {
@@ -35,14 +37,17 @@ export function manualDispatchProviders(service: string): ManualDispatchProvider
   if (supported?.abjiktech) providers.push('abjiktech');
   if (supported?.franceverified) providers.push('franceverified');
   if (supported?.hubbu) providers.push('hubbu');
+  if (supported?.verifyplatform) providers.push('verifyplatform');
   return providers;
 }
 
-export function manualDispatchProviderConfigured(service: string, provider: ManualDispatchProvider): boolean {
+export async function manualDispatchProviderConfigured(service: string, provider: ManualDispatchProvider): Promise<boolean> {
   if (!manualDispatchProviders(service).includes(provider)) return false;
+  if (!await isProviderEnabled(provider)) return false;
   if (provider === 'franceverified') return Boolean(env.FRANCEVERIFIED_API_KEY);
   if (provider === 'abjiktech') return Boolean(env.ABJIKTECH_API_KEY);
   if (provider === 'hubbu') return hubbuIsConfigured();
+  if (provider === 'verifyplatform') return verifyPlatformService.isConfigured();
   const serviceNeedsBvn = service.startsWith('BVN_');
   return Boolean(serviceNeedsBvn
     ? env.TECHHUB_BVN_API_KEY || env.TECHHUB_API_KEY
@@ -52,7 +57,7 @@ export function manualDispatchProviderConfigured(service: string, provider: Manu
 function providerDisplayName(provider: ManualDispatchProvider) {
   return provider === 'techhub' ? 'Techhub'
     : provider === 'abjiktech' ? 'AbjikTech'
-      : provider === 'franceverified' ? 'FranceVerified' : 'Hubbu';
+      : provider === 'franceverified' ? 'FranceVerified' : provider === 'verifyplatform' ? 'VerifyPlatform' : 'Hubbu';
 }
 
 function serviceAndOperational(metadata: Record<string, unknown>) {
@@ -86,7 +91,7 @@ function definitiveProviderRejection(raw: unknown) {
 
 async function submitToProvider(service: string, provider: ManualDispatchProvider, metadata: Record<string, unknown>, pii: Record<string, unknown>, reference: string) {
   const { validationType, ipeType } = serviceAndOperational(metadata);
-  if (!manualDispatchProviderConfigured(service, provider)) throw new ApiError(422, `${providerDisplayName(provider)} is not configured or does not support this service.`, 'MANUAL_PROVIDER_UNAVAILABLE');
+  if (!await manualDispatchProviderConfigured(service, provider)) throw new ApiError(422, `${providerDisplayName(provider)} is not configured or does not support this service.`, 'MANUAL_PROVIDER_UNAVAILABLE');
   switch (service) {
     case 'NIN_DELINKING':
       return techhubService.submitDelinking(requiredString(pii, 'nin'), requiredString(pii, 'email'));
@@ -100,30 +105,39 @@ async function submitToProvider(service: string, provider: ManualDispatchProvide
             : service === 'NIN_VALIDATION_MODIFICATION' ? 'modification' : 'photo_error';
         return abjikTicketService.submitNinValidation(requiredString(pii, 'nin'), errorType);
       }
-      return provider === 'franceverified'
-        ? submitNinValidationFV(requiredString(pii, 'nin'), validationType)
-        : techhubService.submitNinValidation(requiredString(pii, 'nin'), validationType);
+      return provider === 'verifyplatform'
+        ? verifyPlatformService.submitNinValidation(requiredString(pii, 'nin'), validationType)
+        : provider === 'franceverified'
+          ? submitNinValidationFV(requiredString(pii, 'nin'), validationType)
+          : techhubService.submitNinValidation(requiredString(pii, 'nin'), validationType);
     case 'NIN_VALIDATION_GENERAL':
     case 'NIN_VALIDATION_SIM':
     case 'NIN_VALIDATION_UPDATE_RECORDS':
     case 'NIN_VALIDATION_VNIN':
-      return provider === 'franceverified'
-        ? submitNinValidationFV(requiredString(pii, 'nin'), validationType)
-        : techhubService.submitNinValidation(requiredString(pii, 'nin'), validationType);
+      return provider === 'verifyplatform'
+        ? verifyPlatformService.submitNinValidation(requiredString(pii, 'nin'), validationType)
+        : provider === 'franceverified'
+          ? submitNinValidationFV(requiredString(pii, 'nin'), validationType)
+          : techhubService.submitNinValidation(requiredString(pii, 'nin'), validationType);
     case 'NIN_PERSONALIZATION':
-      return provider === 'abjiktech' ? abjikTicketService.submitPersonalization(requiredString(pii, 'tracking_id')) : techhubService.submitPersonalization(requiredString(pii, 'tracking_id'));
+      return provider === 'verifyplatform' ? verifyPlatformService.submitPersonalization(requiredString(pii, 'tracking_id'))
+        : provider === 'abjiktech' ? abjikTicketService.submitPersonalization(requiredString(pii, 'tracking_id')) : techhubService.submitPersonalization(requiredString(pii, 'tracking_id'));
     case 'BVN_RETRIEVAL': {
       const bvnRetrievalParams = {
         first_name: requiredString(pii, 'first_name'),
         last_name: requiredString(pii, 'last_name'),
         phone_number: requiredString(pii, 'phone_number')
       };
-      return provider === 'abjiktech'
+      return provider === 'verifyplatform'
+        ? verifyPlatformService.submitBvnRetrieval(bvnRetrievalParams.phone_number, bvnRetrievalParams.first_name, bvnRetrievalParams.last_name)
+        : provider === 'abjiktech'
         ? abjikTicketService.submitBvnRetrieval(bvnRetrievalParams)
         : techhubService.submitBvnRetrieval(bvnRetrievalParams);
     }
     case 'IPE_CLEARANCE':
-      return provider === 'abjiktech'
+      return provider === 'verifyplatform'
+        ? ipeType === 'modification_ipe' ? verifyPlatformService.submitIpeModification(requiredString(pii, 'tracking_id')) : verifyPlatformService.submitIpe(requiredString(pii, 'tracking_id'))
+        : provider === 'abjiktech'
         ? abjikTicketService.submitIpeClearance(requiredString(pii, 'tracking_id'))
         : provider === 'franceverified'
         ? submitIpeClearanceFV(requiredString(pii, 'tracking_id'), ipeType)
@@ -148,7 +162,7 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
     throw new ApiError(409, 'This request is no longer waiting for manual provider dispatch.', 'MANUAL_REQUEST_NOT_PENDING');
   }
   const { service } = serviceAndOperational(metadata);
-  if (!manualDispatchProviderConfigured(service, params.provider)) {
+  if (!await manualDispatchProviderConfigured(service, params.provider)) {
     throw new ApiError(422, 'The selected provider is not configured or has no endpoint for this service.', 'MANUAL_PROVIDER_UNAVAILABLE');
   }
   const pii = openPII<Record<string, unknown>>(metadata.pii);

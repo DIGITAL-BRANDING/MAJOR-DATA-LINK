@@ -863,6 +863,8 @@ model PricingSettings {
   // not been dispatched by an admin within the three-minute grace period.
   manualIpeAutoProvider       String   @default("techhub")
   manualValidationAutoProvider String  @default("techhub")
+  manualPersonalizationAutoProvider String @default("none")
+  providerAvailability        Json     @default("{}")
   updatedAt                DateTime @updatedAt
 }
 // Conversation state for the WhatsApp data-purchase bot (see

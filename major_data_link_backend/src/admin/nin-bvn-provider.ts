@@ -88,7 +88,7 @@ const VERIFYPLATFORM_ONLY_SERVICES = new Set(['TECHHUB_DATA_BVN_BANK_VERIFY']);
 
 // Versioned customer options are pinned to their provider and cannot be
 // changed through the admin routing screen.
-const PINNED_PROVIDERS: Record<string, 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu'> = {
+const PINNED_PROVIDERS: Record<string, 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'verifyplatform'> = {
   NIN_VERIFICATION_V1_PREMIUM: 'techhub',
   NIN_VERIFICATION_V1_STANDARD: 'techhub',
   NIN_VERIFICATION_V1_REGULAR: 'techhub',
@@ -111,6 +111,11 @@ const PINNED_PROVIDERS: Record<string, 'techhub' | 'abjiktech' | 'franceverified
   NIN_VERIFICATION_V4_REGULAR: 'hubbu',
   NIN_VERIFICATION_V4_VNIN: 'hubbu',
   NIN_VERIFICATION_V4_PERSONAL: 'hubbu',
+  NIN_VERIFICATION_V5_PREMIUM: 'verifyplatform',
+  NIN_VERIFICATION_V5_STANDARD: 'verifyplatform',
+  NIN_VERIFICATION_V5_REGULAR: 'verifyplatform',
+  NIN_VERIFICATION_V5_VNIN: 'verifyplatform',
+  NIN_VERIFICATION_V5_PERSONAL: 'verifyplatform',
   NIN_PHONE_SLIP_V1_PREMIUM: 'techhub',
   NIN_PHONE_SLIP_V1_STANDARD: 'techhub',
   NIN_PHONE_SLIP_V1_REGULAR: 'techhub',
@@ -127,10 +132,15 @@ const PINNED_PROVIDERS: Record<string, 'techhub' | 'abjiktech' | 'franceverified
   NIN_PHONE_SLIP_V4_STANDARD: 'hubbu',
   NIN_PHONE_SLIP_V4_REGULAR: 'hubbu',
   NIN_PHONE_SLIP_V4_PERSONAL: 'hubbu',
+  NIN_PHONE_SLIP_V5_PREMIUM: 'verifyplatform',
+  NIN_PHONE_SLIP_V5_STANDARD: 'verifyplatform',
+  NIN_PHONE_SLIP_V5_REGULAR: 'verifyplatform',
+  NIN_PHONE_SLIP_V5_PERSONAL: 'verifyplatform',
   NIN_DEMOGRAPHIC_V1: 'techhub',
   NIN_DEMOGRAPHIC_V2: 'abjiktech',
   NIN_DEMOGRAPHIC_V3: 'franceverified',
-  NIN_DEMOGRAPHIC_V4: 'hubbu'
+  NIN_DEMOGRAPHIC_V4: 'hubbu',
+  NIN_DEMOGRAPHIC_V5: 'verifyplatform'
 };
 
 export function registerNinBvnProviderRoutes(router: Router) {
@@ -213,7 +223,7 @@ function renderPage(admin: AdminSessionUser, services: Awaited<ReturnType<typeof
     const verifyPlatformOnly = VERIFYPLATFORM_ONLY_SERVICES.has(service.service);
     const modification = service.service.startsWith('NIN_MODIFICATION_') || service.service.startsWith('BVN_MODIFICATION_');
     if (pinnedProvider) {
-      const providerName = { techhub: 'Techhub', abjiktech: 'AbjikTech', franceverified: 'FranceVerified', hubbu: 'Hubbu' }[pinnedProvider];
+      const providerName = { techhub: 'Techhub', abjiktech: 'AbjikTech', franceverified: 'FranceVerified', hubbu: 'Hubbu', verifyplatform: 'VerifyPlatform' }[pinnedProvider];
       const keyMissing = (pinnedProvider === 'abjiktech' && !env.ABJIKTECH_API_KEY) || (pinnedProvider === 'franceverified' && !env.FRANCEVERIFIED_API_KEY) || (pinnedProvider === 'hubbu' && !hubbuIsConfigured());
       const version = service.service.match(/_V([1-4])_/)?.[1];
       return `<tr><td><b>${esc(service.label)}</b><div class="muted">${esc(service.service)}</div></td><td><input type="hidden" name="provider_${esc(service.service)}" value="${pinnedProvider}"><select disabled><option selected>${providerName} (fixed)</option></select></td><td class="muted">${version ? `This V${version} service uses ${providerName} directly.` : `This service uses ${providerName} directly.`}${keyMissing ? ` The ${providerName} API key is not configured.` : ''}</td></tr>`;

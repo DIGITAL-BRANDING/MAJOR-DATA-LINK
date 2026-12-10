@@ -14,6 +14,7 @@ import { koboToNaira } from '../lib/money.js';
 import { resendPartnerTransactionWebhook } from '../services/partner-webhook.service.js';
 import { getPricingSettings, updatePricingSettings } from '../services/pricing-settings.service.js';
 import { manualAutoDispatchProviderOptions } from '../services/manual-provider-auto-dispatch.service.js';
+import { listProviderAvailability, MANAGED_PROVIDERS, PROVIDER_LABELS, updateProviderAvailability, type ManagedProvider } from '../services/provider-settings.service.js';
 
 function escapeHtml(value: string) { return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!); }
 function field(req: Request, name: string) {
@@ -52,14 +53,33 @@ function serviceName(metadata: unknown) {
   const value = typeof metadata === 'object' && metadata !== null ? (metadata as Record<string, unknown>).service : undefined;
   return typeof value === 'string' ? value : '';
 }
-function providersFor(service: string) {
-  return manualDispatchProviders(service).map((provider) => ({ provider, enabled: manualDispatchProviderConfigured(service, provider) }));
+async function providersFor(service: string) {
+  return Promise.all(manualDispatchProviders(service).map(async (provider) => ({ provider, enabled: await manualDispatchProviderConfigured(service, provider) })));
 }
 function providerLabel(provider: ManualDispatchProvider) {
-  return provider === 'techhub' ? 'Techhub' : provider === 'abjiktech' ? 'AbjikTech' : provider === 'franceverified' ? 'FranceVerified' : 'Hubbu';
+  return provider === 'techhub' ? 'Techhub' : provider === 'abjiktech' ? 'AbjikTech' : provider === 'franceverified' ? 'FranceVerified' : provider === 'verifyplatform' ? 'VerifyPlatform' : 'Hubbu';
 }
 
 export function registerManualProviderDispatchRoutes(router: Router) {
+  router.get('/providers', async (req: Request, res) => {
+    const admin = req.session?.adminUser as AdminSessionUser | undefined;
+    if (!admin) return res.redirect('/admin/login');
+    const enabled = await listProviderAvailability();
+    const flash = typeof req.query.flash === 'string' ? escapeHtml(req.query.flash) : '';
+    const rows = MANAGED_PROVIDERS.map((provider) => `<label class="provider"><span><b>${PROVIDER_LABELS[provider]}</b><small>${provider === 'verifyplatform' ? 'NIN/BVN lookups, personalization, validation, BVN retrieval and IPE' : 'Enable or pause this provider across supported services'}</small></span><input type="checkbox" name="provider_${provider}" value="true" ${enabled[provider] ? 'checked' : ''}></label>`).join('');
+    return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Providers</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top,.provider{display:flex;justify-content:space-between;align-items:center;gap:16px}.wrap{max-width:850px;margin:auto}.card{background:#fff;padding:20px;border:1px solid #dbe3ee;border-radius:12px;margin-top:18px}.provider{padding:15px 4px;border-bottom:1px solid #e7edf4}.provider:last-child{border:0}small{display:block;color:#64748b;margin-top:4px}.provider input{width:20px;height:20px;accent-color:#0b2f73}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}button{margin-top:16px;background:#0b2f73;color:white;border:0;border-radius:7px;padding:11px 18px;font-weight:bold;cursor:pointer}</style></head><body><main class="wrap"><div class="top"><h1>PROVIDERS</h1><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<section class="card"><p>Turn providers on or off globally. Disabled providers will not appear as dispatch options and will be skipped by NIN/BVN fallback routing.</p><form method="post" action="/admin/providers">${rows}<button type="submit">Save provider availability</button></form><p><a href="/admin/manual-provider-dispatch">Manual Provider Dispatch & automatic submission settings →</a></p><p><a href="/admin/nin-bvn-provider">NIN/BVN service provider routing →</a></p></section></main></body></html>`);
+  });
+  router.post('/providers', async (req: Request, res) => {
+    const admin = req.session?.adminUser as AdminSessionUser | undefined;
+    if (!admin) return res.redirect('/admin/login');
+    if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can manage providers.');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const next = Object.fromEntries(MANAGED_PROVIDERS.map((provider) => [provider, body[`provider_${provider}`] === 'true' || body[`provider_${provider}`] === true])) as Record<ManagedProvider, boolean>;
+    await updateProviderAvailability(next);
+    await logAdminAction({ adminId: admin.id, action: 'UPDATE_PROVIDER_AVAILABILITY', targetType: 'PricingSettings', targetId: 'default', metadata: next });
+    return res.redirect('/admin/providers?flash=Provider+availability+saved.');
+  });
+
   router.get('/manual-provider-dispatch', async (req: Request, res) => {
     const admin = req.session?.adminUser as AdminSessionUser | undefined;
     if (!admin) return res.redirect('/admin/login');
@@ -72,7 +92,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       ]
     };
     const partnerWhere = { status: { in: activeStatuses }, OR: [where, { type: TransactionType.TIN_SERVICE_REQUEST, provider: null }] };
-    const recentWhere = { type: TransactionType.IDENTITY_SERVICE_REQUEST, provider: { in: ['techhub', 'abjiktech', 'franceverified', 'hubbu'] }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } };
+    const recentWhere = { type: TransactionType.IDENTITY_SERVICE_REQUEST, provider: { in: ['techhub', 'abjiktech', 'franceverified', 'hubbu', 'verifyplatform'] }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } };
     const [customers, partners, recentCustomers, recentPartners, autoSettings] = await Promise.all([
       prisma.transaction.findMany({ where, include: { user: { select: { fullName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),
       prisma.partnerTransaction.findMany({ where: partnerWhere, include: { partner: { select: { businessName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),
@@ -85,29 +105,30 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       ...partners.map((row) => ({ ...row, source: 'Partner API', owner: row.partner.businessName, email: row.partner.email, kind: 'partner' as const })),
       ...recentCustomers.map((row) => ({ ...row, source: 'Customer', owner: row.user.fullName, email: row.user.email, kind: 'customer' as const })),
       ...recentPartners.map((row) => ({ ...row, source: 'Partner API', owner: row.partner.businessName, email: row.partner.email, kind: 'partner' as const }))
-    ].filter((row, index, all) => (row.type === TransactionType.TIN_SERVICE_REQUEST || providersFor(serviceName(row.metadata)).length > 0) && all.findIndex((candidate) => candidate.id === row.id && candidate.kind === row.kind) === index).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
+    ].filter((row, index, all) => (row.type === TransactionType.TIN_SERVICE_REQUEST || manualDispatchProviders(serviceName(row.metadata)).length > 0) && all.findIndex((candidate) => candidate.id === row.id && candidate.kind === row.kind) === index).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime());
     const flash = typeof req.query.flash === 'string' ? escapeHtml(req.query.flash) : '';
     const ipeProviderOptions = [`<option value="none" ${autoSettings.manualIpeAutoProvider === 'none' ? 'selected' : ''}>None — leave for admin</option>`, ...manualAutoDispatchProviderOptions('ipe').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualIpeAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`)].join('');
     const validationProviderOptions = [`<option value="none" ${autoSettings.manualValidationAutoProvider === 'none' ? 'selected' : ''}>None — leave for admin</option>`, ...manualAutoDispatchProviderOptions('validation').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualValidationAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`)].join('');
-    const autoDispatchSettings = `<section class="settings"><h2>Automatic dispatch after 3 minutes</h2><p class="hint">Choose None to keep requests in the admin queue. Otherwise, after 3 minutes the system sends the request only to the selected provider. If it rejects the request or cannot accept it, the system alerts Super Admins and leaves the request for manual review. Validation requests unsupported by the selected provider stay in the admin queue.</p><form method="post" action="/admin/manual-provider-dispatch/auto-settings"><label>IPE provider<select name="ipeProvider" required>${ipeProviderOptions}</select></label><label>NIN Validation provider<select name="validationProvider" required>${validationProviderOptions}</select></label><button type="submit">Save automatic providers</button></form></section>`;
+    const personalizationProviderOptions = [`<option value="none" ${autoSettings.manualPersonalizationAutoProvider === 'none' ? 'selected' : ''}>None — leave for admin</option>`, ...manualAutoDispatchProviderOptions('personalization').map((provider) => `<option value="${provider}" ${provider === autoSettings.manualPersonalizationAutoProvider ? 'selected' : ''}>${providerLabel(provider)}</option>`)].join('');
+    const autoDispatchSettings = `<section class="settings"><h2>Automatic dispatch after 3 minutes</h2><p class="hint">Choose None to keep requests in the admin queue. Otherwise, after 3 minutes the system sends the request only to the selected provider. If it rejects the request or cannot accept it, the system alerts Super Admins and leaves the request for manual review.</p><form method="post" action="/admin/manual-provider-dispatch/auto-settings"><label>IPE provider<select name="ipeProvider" required>${ipeProviderOptions}</select></label><label>NIN Validation provider<select name="validationProvider" required>${validationProviderOptions}</select></label><label>NIN Personalization provider<select name="personalizationProvider" required>${personalizationProviderOptions}</select></label><button type="submit">Save automatic providers</button></form></section>`;
     const table = rows.length ? rows.map((row) => {
       const metadata = (row.metadata as Record<string, unknown> | null) ?? {};
       const service = serviceName(metadata);
       const isTin = row.type === TransactionType.TIN_SERVICE_REQUEST;
       const dispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
       const inRecovery = row.provider === 'manual_dispatching';
-      const dispatched = row.provider === 'techhub' || row.provider === 'abjiktech' || row.provider === 'franceverified' || row.provider === 'hubbu';
+      const dispatched = row.provider === 'techhub' || row.provider === 'abjiktech' || row.provider === 'franceverified' || row.provider === 'hubbu' || row.provider === 'verifyplatform';
       const active = row.status === TransactionStatus.PENDING || row.status === TransactionStatus.PROCESSING;
       const checkable = active && dispatched && row.provider !== 'hubbu' && (service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service === 'BVN_RETRIEVAL' || service.startsWith('NIN_VALIDATION_'));
       const canRecover = row.kind === 'partner' && row.provider === 'franceverified' && row.status === TransactionStatus.REVERSED && (service.startsWith('NIN_VALIDATION_') || service === 'IPE_CLEARANCE');
       const dispatchError = typeof dispatch?.error === 'string' ? `<small class="recovery">Last dispatch failed: ${escapeHtml(dispatch.error)}</small>` : '';
       const lastUpdate = row.kind === 'partner' && 'requestUpdates' in row && Array.isArray(row.requestUpdates) && row.requestUpdates[0]
         ? `<small>Latest partner update: ${escapeHtml(row.requestUpdates[0].message)}</small>` : '';
-      const providerChoices = providersFor(service).map(({ provider, enabled }) => `<option value="${provider}" ${enabled ? '' : 'disabled'}>${provider === 'techhub' ? 'Techhub' : provider === 'abjiktech' ? 'AbjikTech' : provider === 'hubbu' ? 'Hubbu' : 'FranceVerified'}${enabled ? '' : ' (not configured)'}</option>`).join('');
+      const providerChoices = (await providersFor(service)).map(({ provider, enabled }) => `<option value="${provider}" ${enabled ? '' : 'disabled'}>${providerLabel(provider)}${enabled ? '' : ' (disabled or not configured)'}</option>`).join('');
       const form = isTin
         ? `<strong>TIN is a manual provider service</strong><small>No automated TIN provider endpoint is configured. Review the request details and process it from the partner request queue.</small><a href="/admin/partner-manual-requests">Open partner request queue</a>`
         : dispatched
-        ? `<strong>${escapeHtml(row.provider === 'franceverified' ? 'FranceVerified' : row.provider === 'abjiktech' ? 'AbjikTech' : row.provider === 'hubbu' ? 'Hubbu' : 'Techhub')} · ${escapeHtml(row.status.toLowerCase())}</strong>${row.providerRef || metadata.ticket_id ? `<small>Ticket: ${escapeHtml(row.providerRef ?? String(metadata.ticket_id))}</small>` : ''}${row.provider === 'hubbu' && active ? `<small>Hubbu does not document a status endpoint. Check the Hubbu dashboard, then complete this request from the ${row.kind === 'partner' ? '<a href="/admin/partner-manual-requests">partner request queue</a>' : '<a href="/admin/manual-requests">manual requests</a>'} page.</small>` : ''}${lastUpdate}${canRecover ? `<form method="post" action="/admin/manual-provider-dispatch/recover/${encodeURIComponent(row.id)}" onsubmit="return confirm('This will debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')} again and resume polling the existing FranceVerified ticket. Continue?')"><button type="submit">Restore request · debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')}</button></form>` : ''}${checkable ? `<form method="post" action="/admin/manual-provider-dispatch/status/${row.kind}/${encodeURIComponent(row.id)}"><button type="submit">Check status</button></form>` : ''}${row.kind === 'partner' && active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Progress update for API partner"><button type="submit">Send update</button></form>` : ''}${row.kind === 'partner' && row.status === TransactionStatus.SUCCESS ? `<form method="post" action="/admin/manual-provider-dispatch/resend-completion/${encodeURIComponent(row.id)}"><button type="submit">Resend completion to partner</button></form>` : ''}${row.kind === 'partner' && !active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Completion/update note for API partner"><button type="submit">Send update</button></form>` : ''}`
+        ? `<strong>${escapeHtml(row.provider === 'franceverified' ? 'FranceVerified' : row.provider === 'abjiktech' ? 'AbjikTech' : row.provider === 'hubbu' ? 'Hubbu' : row.provider === 'verifyplatform' ? 'VerifyPlatform' : 'Techhub')} · ${escapeHtml(row.status.toLowerCase())}</strong>${row.providerRef || metadata.ticket_id ? `<small>Ticket: ${escapeHtml(row.providerRef ?? String(metadata.ticket_id))}</small>` : ''}${row.provider === 'hubbu' && active ? `<small>Hubbu does not document a status endpoint. Check the Hubbu dashboard, then complete this request from the ${row.kind === 'partner' ? '<a href="/admin/partner-manual-requests">partner request queue</a>' : '<a href="/admin/manual-requests">manual requests</a>'} page.</small>` : ''}${lastUpdate}${canRecover ? `<form method="post" action="/admin/manual-provider-dispatch/recover/${encodeURIComponent(row.id)}" onsubmit="return confirm('This will debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')} again and resume polling the existing FranceVerified ticket. Continue?')"><button type="submit">Restore request · debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')}</button></form>` : ''}${checkable ? `<form method="post" action="/admin/manual-provider-dispatch/status/${row.kind}/${encodeURIComponent(row.id)}"><button type="submit">Check status</button></form>` : ''}${row.kind === 'partner' && active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Progress update for API partner"><button type="submit">Send update</button></form>` : ''}${row.kind === 'partner' && row.status === TransactionStatus.SUCCESS ? `<form method="post" action="/admin/manual-provider-dispatch/resend-completion/${encodeURIComponent(row.id)}"><button type="submit">Resend completion to partner</button></form>` : ''}${row.kind === 'partner' && !active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Completion/update note for API partner"><button type="submit">Send update</button></form>` : ''}`
         : inRecovery
         ? `<strong class="recovery">Provider may have accepted this request. Reconcile it manually; do not resubmit.</strong><small>State: ${escapeHtml(String(dispatch?.status ?? 'unknown'))}</small>${typeof dispatch?.error === 'string' ? `<small>${escapeHtml(dispatch.error)}</small>` : ''}`
         : `<form method="post" action="/admin/manual-provider-dispatch/${row.kind}/${encodeURIComponent(row.id)}"><select name="provider" required><option value="">Choose provider</option>${providerChoices}</select><button type="submit">Send request</button></form>${dispatchError}`;
@@ -124,12 +145,13 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can change automatic provider settings.');
     const ipeProvider = field(req, 'ipeProvider');
     const validationProvider = field(req, 'validationProvider');
-    if ((ipeProvider !== 'none' && !manualAutoDispatchProviderOptions('ipe').some((provider) => provider === ipeProvider)) || (validationProvider !== 'none' && !manualAutoDispatchProviderOptions('validation').some((provider) => provider === validationProvider))) {
+    const personalizationProvider = field(req, 'personalizationProvider');
+    if ((ipeProvider !== 'none' && !manualAutoDispatchProviderOptions('ipe').some((provider) => provider === ipeProvider)) || (validationProvider !== 'none' && !manualAutoDispatchProviderOptions('validation').some((provider) => provider === validationProvider)) || (personalizationProvider !== 'none' && !manualAutoDispatchProviderOptions('personalization').some((provider) => provider === personalizationProvider))) {
       return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+automatic+provider.');
     }
     try {
-      await updatePricingSettings({ manualIpeAutoProvider: ipeProvider, manualValidationAutoProvider: validationProvider });
-      await logAdminAction({ adminId: admin.id, action: 'UPDATE_MANUAL_AUTO_DISPATCH_PROVIDERS', targetType: 'PricingSettings', targetId: 'default', metadata: { ipeProvider, validationProvider, gracePeriodMinutes: 3 } });
+      await updatePricingSettings({ manualIpeAutoProvider: ipeProvider, manualValidationAutoProvider: validationProvider, manualPersonalizationAutoProvider: personalizationProvider });
+      await logAdminAction({ adminId: admin.id, action: 'UPDATE_MANUAL_AUTO_DISPATCH_PROVIDERS', targetType: 'PricingSettings', targetId: 'default', metadata: { ipeProvider, validationProvider, personalizationProvider, gracePeriodMinutes: 3 } });
       return res.redirect('/admin/manual-provider-dispatch?flash=Automatic+providers+saved.');
     } catch (error) {
       return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(error instanceof Error ? error.message : 'Could not save automatic providers.')}`);

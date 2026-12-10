@@ -22,16 +22,19 @@ import {
   purchaseNinByDemographicV2,
   purchaseNinByDemographicV3,
   purchaseNinByDemographicV4,
+  purchaseNinByDemographicV5,
   purchaseNinByNin,
   purchaseNinByPhone,
   purchaseNinByPhoneV1,
   purchaseNinByPhoneV2,
   purchaseNinByPhoneV3,
   purchaseNinByPhoneV4,
+  purchaseNinByPhoneV5,
   purchaseNinVerificationV1,
   purchaseNinVerificationV2,
   purchaseNinVerificationV3,
   purchaseNinVerificationV4,
+  purchaseNinVerificationV5,
   submitBvnRetrieval,
   submitDelinking,
   submitIpeClearance,
@@ -437,6 +440,13 @@ verificationRoutes.post('/nin/verification-v4', async (req, res) => {
   res.json(slipResponse(result));
 });
 
+verificationRoutes.post('/nin/verification-v5', async (req, res) => {
+  const body = z.object({ nin: z.string().trim().length(11), tier: ninSlipTier, ...pinField }).parse(req.body);
+  await requirePinConfirmation(req.user!.id, body.pin);
+  const result = await purchaseNinVerificationV5({ userId: req.user!.id, nin: body.nin, tier: body.tier, idempotencyKey: idempotencyKeyFrom(req), background: wantsBackground(req) });
+  res.json(slipResponse(result));
+});
+
 verificationRoutes.post('/nin/by-phone', async (req, res) => {
   const body = z.object({ phone: z.string().trim().length(11), tier: ninPhoneSlipTier, ...pinField }).parse(req.body);
   await requirePinConfirmation(req.user!.id, body.pin);
@@ -515,6 +525,13 @@ verificationRoutes.post('/nin/by-phone-v4', async (req, res) => {
   res.json(slipResponse(result));
 });
 
+verificationRoutes.post('/nin/by-phone-v5', async (req, res) => {
+  const body = z.object({ phone: z.string().trim().length(11), tier: ninPhoneSlipTier, ...pinField }).parse(req.body);
+  await requirePinConfirmation(req.user!.id, body.pin);
+  const result = await purchaseNinByPhoneV5({ userId: req.user!.id, phone: body.phone, tier: body.tier, idempotencyKey: idempotencyKeyFrom(req), background: wantsBackground(req) });
+  res.json(slipResponse(result));
+});
+
 verificationRoutes.post('/nin/by-demographic-v1', async (req, res) => {
   const body = z
     .object({
@@ -572,6 +589,13 @@ verificationRoutes.post('/nin/by-demographic-v4', async (req, res) => {
   const body = z.object({ firstname: z.string().trim().min(1), lastname: z.string().trim().min(1), dob: z.string().trim().min(1), gender: z.enum(['MALE', 'FEMALE']).optional(), ...pinField }).parse(req.body);
   await requirePinConfirmation(req.user!.id, body.pin);
   const result = await purchaseNinByDemographicV4({ userId: req.user!.id, firstname: body.firstname, lastname: body.lastname, dob: body.dob, gender: body.gender, idempotencyKey: idempotencyKeyFrom(req), background: wantsBackground(req) });
+  res.json(slipResponse(result));
+});
+
+verificationRoutes.post('/nin/by-demographic-v5', async (req, res) => {
+  const body = z.object({ firstname: z.string().trim().min(1), lastname: z.string().trim().min(1), dob: z.string().trim().min(1), gender: z.enum(['MALE', 'FEMALE']).optional(), ...pinField }).parse(req.body);
+  await requirePinConfirmation(req.user!.id, body.pin);
+  const result = await purchaseNinByDemographicV5({ userId: req.user!.id, firstname: body.firstname, lastname: body.lastname, dob: body.dob, gender: body.gender, idempotencyKey: idempotencyKeyFrom(req), background: wantsBackground(req) });
   res.json(slipResponse(result));
 });
 

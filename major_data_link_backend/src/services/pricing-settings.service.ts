@@ -44,6 +44,8 @@ export async function updatePricingSettings(input: {
   electricityMarkupPercent?: number;
   manualIpeAutoProvider?: string;
   manualValidationAutoProvider?: string;
+  manualPersonalizationAutoProvider?: string;
+  providerAvailability?: Prisma.InputJsonValue;
 }) {
   await getPricingSettings(); // ensure the row exists before updating it
   return prisma.pricingSettings.update({
@@ -59,7 +61,9 @@ export async function updatePricingSettings(input: {
       ...(input.cableMarkupPercent !== undefined ? { cableMarkupPercent: input.cableMarkupPercent } : {}),
       ...(input.electricityMarkupPercent !== undefined ? { electricityMarkupPercent: input.electricityMarkupPercent } : {}),
       ...(input.manualIpeAutoProvider !== undefined ? { manualIpeAutoProvider: input.manualIpeAutoProvider } : {}),
-      ...(input.manualValidationAutoProvider !== undefined ? { manualValidationAutoProvider: input.manualValidationAutoProvider } : {})
+      ...(input.manualValidationAutoProvider !== undefined ? { manualValidationAutoProvider: input.manualValidationAutoProvider } : {}),
+      ...(input.manualPersonalizationAutoProvider !== undefined ? { manualPersonalizationAutoProvider: input.manualPersonalizationAutoProvider } : {}),
+      ...(input.providerAvailability !== undefined ? { providerAvailability: input.providerAvailability } : {})
     }
   });
 }

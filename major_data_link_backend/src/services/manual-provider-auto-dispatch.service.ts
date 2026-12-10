@@ -23,7 +23,7 @@ function metadataRecord(value: unknown): Record<string, unknown> {
 
 function preferredProvider(value: unknown): ManualDispatchProvider | null {
   if (value === 'none') return null;
-  return value === 'abjiktech' || value === 'franceverified' || value === 'hubbu' || value === 'techhub' ? value : 'techhub';
+  return value === 'abjiktech' || value === 'franceverified' || value === 'hubbu' || value === 'verifyplatform' || value === 'techhub' ? value : 'techhub';
 }
 
 async function fetchCandidates(source: QueueSource, cutoff: Date, service: string): Promise<Candidate[]> {
@@ -66,7 +66,7 @@ async function markAutomaticDispatchUnavailable(source: QueueSource, row: Candid
 
 async function dispatchDueRequests() {
   const settings = await getPricingSettings();
-  const services = listManualTicketServices().filter((service) => service === 'IPE_CLEARANCE' || service.startsWith('NIN_VALIDATION_'));
+  const services = listManualTicketServices().filter((service) => service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service.startsWith('NIN_VALIDATION_'));
   const cutoff = new Date(Date.now() - GRACE_PERIOD_MS);
   const [customerGroups, partnerGroups] = await Promise.all([
     Promise.all(services.map((service) => fetchCandidates('customer', cutoff, service))),
@@ -76,6 +76,7 @@ async function dispatchDueRequests() {
   const partnerRows = partnerGroups.flat();
   const preferredIpe = preferredProvider(settings.manualIpeAutoProvider);
   const preferredValidation = preferredProvider(settings.manualValidationAutoProvider);
+  const preferredPersonalization = preferredProvider(settings.manualPersonalizationAutoProvider);
   let submitted = 0;
 
   for (const [source, rows] of [['customer', customerRows], ['partner', partnerRows]] as const) {
@@ -84,15 +85,16 @@ async function dispatchDueRequests() {
       const service = typeof metadata.service === 'string' ? metadata.service : '';
       const isIpe = service === 'IPE_CLEARANCE';
       const isValidation = service.startsWith('NIN_VALIDATION_');
-      if ((!isIpe && !isValidation) || metadata.auto_dispatch) continue;
+      const isPersonalization = service === 'NIN_PERSONALIZATION';
+      if ((!isIpe && !isValidation && !isPersonalization) || metadata.auto_dispatch) continue;
 
-      const preferred = isIpe ? preferredIpe : preferredValidation;
+      const preferred = isIpe ? preferredIpe : isPersonalization ? preferredPersonalization : preferredValidation;
       if (!preferred) continue; // An explicit None setting keeps the request in the admin queue.
       if (!manualDispatchProviders(service).includes(preferred)) {
         await markAutomaticDispatchUnavailable(source, row, service, preferred, `The selected provider ${preferred} does not support ${service}.`);
         continue;
       }
-      if (!manualDispatchProviderConfigured(service, preferred)) {
+      if (!await manualDispatchProviderConfigured(service, preferred)) {
         await markAutomaticDispatchUnavailable(source, row, service, preferred, `The selected provider ${preferred} is not configured for ${service}.`);
         continue;
       }
@@ -133,11 +135,11 @@ export function startManualProviderAutoDispatchWorker() {
   return () => clearInterval(timer);
 }
 
-export function manualAutoDispatchProviderOptions(family: 'ipe' | 'validation') {
+export function manualAutoDispatchProviderOptions(family: 'ipe' | 'validation' | 'personalization') {
   const services = listManualTicketServices();
   const providers = new Set<ManualDispatchProvider>();
   for (const service of services) {
-    if ((family === 'ipe' && service === 'IPE_CLEARANCE') || (family === 'validation' && service.startsWith('NIN_VALIDATION_'))) {
+    if ((family === 'ipe' && service === 'IPE_CLEARANCE') || (family === 'validation' && service.startsWith('NIN_VALIDATION_')) || (family === 'personalization' && service === 'NIN_PERSONALIZATION')) {
       for (const provider of manualDispatchProviders(service)) providers.add(provider);
     }
   }

@@ -15,6 +15,7 @@ import { completePartnerPurchase, debitPartnerWallet, reversePartnerPurchase } f
 import { flagPartnerPendingReconciliation } from './partner-reconciliation.service.js';
 import { prisma } from '../lib/prisma.js';
 import { ApiError } from '../middleware/error.js';
+import { isProviderEnabled } from './provider-settings.service.js';
 
 type PartnerSlipResult = {
   status: boolean | 'pending'; message: string; reference: string; balanceAfter: number;
@@ -47,7 +48,7 @@ const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
  * the rest follow in this order (the executor drops the primary and any provider
  * that is not configured). Change the order here and every partner lookup follows.
  */
-export const PARTNER_LOOKUP_ORDER = ['techhub', 'abjiktech', 'hubbu', 'franceverified', 'verifyplatform'] as const;
+export const PARTNER_LOOKUP_ORDER = ['techhub', 'verifyplatform', 'abjiktech', 'hubbu', 'franceverified'] as const;
 
 async function callPartnerSlipProvider(service: string, provider: VerificationProvider, reference: string, call: () => Promise<TechhubSlipResult>): Promise<TechhubSlipResult> {
   const startedAt = Date.now();
@@ -110,6 +111,7 @@ async function submitPartnerAsync(params: {
       metadata: { service: params.service, ...params.operational, unit_price: koboToNaira(debit.transaction.amountKobo), ticket_id: ticketId, manual_processing: true, pii: sealPII(params.pii) } as Prisma.InputJsonValue } });
     return { reference: debit.transaction.reference, ticketId, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo), status: 'pending' };
   }
+  if (!await isProviderEnabled(price.provider)) throw new ApiError(503, 'This verification provider is currently disabled.', 'PROVIDER_DISABLED');
   const call = params.callByProvider[price.provider];
   if (!call) throw new ApiError(500, `${price.label} has no implementation for provider "${price.provider}"`, 'PROVIDER_NOT_IMPLEMENTED');
   const debit = await debitPartnerWallet({
@@ -258,14 +260,15 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
   const transactions = await prisma.partnerTransaction.findMany({
     where: {
       status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] },
-      provider: { in: ['techhub', 'abjiktech', 'franceverified'] },
+      provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
       type: TransactionType.IDENTITY_SERVICE_REQUEST,
       providerRef: { not: null },
       NOT: { metadata: { path: ['provider_outcome'], equals: 'unconfirmed' } },
       OR: [
         { provider: 'franceverified', updatedAt: { lte: new Date(now - FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS) } },
         { provider: 'techhub', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) } },
-        { provider: 'abjiktech', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) } }
+        { provider: 'abjiktech', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) } },
+        { provider: 'verifyplatform', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) } }
       ]
     },
     orderBy: { updatedAt: 'asc' }, take: limit
@@ -308,7 +311,7 @@ export async function purchasePartnerSlip(params: {
   const configuredProvider = price.provider;
   const preferAbjiktech = params.preferAbjiktech === true && configuredProvider !== 'manual';
   const preferredProvider = preferAbjiktech ? (env.ABJIKTECH_API_KEY ? 'abjiktech' : 'techhub') : configuredProvider;
-  const primaryProvider = configuredProvider === 'manual' ? 'manual' : params.providerOverride ?? preferredProvider;
+  let primaryProvider = configuredProvider === 'manual' ? 'manual' : params.providerOverride ?? preferredProvider;
   const abjikFallbackServices: Partial<Record<VerificationServiceKey, VerificationServiceKey>> = {
     NIN_VERIFICATION_V1_PREMIUM: 'NIN_VERIFICATION_V2_PREMIUM',
     NIN_VERIFICATION_V1_STANDARD: 'NIN_VERIFICATION_V2_STANDARD',
@@ -347,11 +350,24 @@ export async function purchasePartnerSlip(params: {
     NIN_PHONE_SLIP_V4_STANDARD: 'NIN_PHONE_SLIP_V1_STANDARD',
     NIN_PHONE_SLIP_V4_REGULAR: 'NIN_PHONE_SLIP_V1_REGULAR'
   };
-  const fallbackProviders: Exclude<VerificationProvider, 'manual'>[] = [...new Set<Exclude<VerificationProvider, 'manual'>>(params.fallbackProviders ?? (params.fallbackProvider ? [params.fallbackProvider] : preferAbjiktech ? (primaryProvider === 'abjiktech' ? ['techhub' as const, 'franceverified' as const] : ['franceverified' as const]) : []))]
-    .filter((provider) => provider !== primaryProvider && Boolean(params.callByProvider[provider])
-      && (provider !== 'abjiktech' || Boolean(env.ABJIKTECH_API_KEY))
-      && (provider !== 'franceverified' || Boolean(env.FRANCEVERIFIED_API_KEY))
-      && (provider !== 'hubbu' || hubbuIsConfigured()));
+  const requestedFallbacks: Exclude<VerificationProvider, 'manual'>[] = [...new Set<Exclude<VerificationProvider, 'manual'>>(params.fallbackProviders ?? (params.fallbackProvider ? [params.fallbackProvider] : preferAbjiktech ? (primaryProvider === 'abjiktech' ? ['techhub' as const, 'verifyplatform' as const, 'franceverified' as const] : ['verifyplatform' as const, 'franceverified' as const]) : []))];
+  const availableFallbacks: Exclude<VerificationProvider, 'manual'>[] = [];
+  for (const provider of requestedFallbacks) {
+    if (!params.callByProvider[provider] || !await isProviderEnabled(provider)) continue;
+    if (provider === 'verifyplatform' && !verifyPlatformService.isConfigured()) continue;
+    if (provider === 'abjiktech' && !env.ABJIKTECH_API_KEY) continue;
+    if (provider === 'franceverified' && !env.FRANCEVERIFIED_API_KEY) continue;
+    if (provider === 'hubbu' && !hubbuIsConfigured()) continue;
+    availableFallbacks.push(provider);
+  }
+  if (primaryProvider !== 'manual' && (!await isProviderEnabled(primaryProvider) || !params.callByProvider[primaryProvider]
+    || (primaryProvider === 'verifyplatform' && !verifyPlatformService.isConfigured()))) {
+    primaryProvider = availableFallbacks[0] ?? 'manual';
+  }
+  if (primaryProvider === 'manual' && configuredProvider !== 'manual') {
+    throw new ApiError(503, 'All configured NIN/BVN verification providers are currently disabled or unavailable.', 'PROVIDERS_DISABLED');
+  }
+  const fallbackProviders = availableFallbacks.filter((provider) => provider !== primaryProvider);
   if (params.fallbackProviders?.includes('hubbu') && !hubbuIsConfigured()) {
     console.warn('[partner-verification] Hubbu fallback skipped because HUBBU_API_KEY is not configured', JSON.stringify({ service: params.service }));
   }

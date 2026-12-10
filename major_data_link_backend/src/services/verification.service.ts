@@ -26,6 +26,7 @@ import { checkIpeClearanceFV, submitIpeClearanceFV } from './franceverified-ipe-
 import { hubbuService, hubbuIdempotencyKey, hubbuRequestHash } from './hubbu.service.js';
 import { monnifyVerificationService } from './monnify-verification.service.js';
 import { verifyPlatformService } from './verifyplatform.service.js';
+import { isProviderEnabled } from './provider-settings.service.js';
 import { notifyUser } from './notification.service.js';
 import { enqueueUserNotificationDelivery } from './notification-delivery.service.js';
 
@@ -120,6 +121,7 @@ const SERVICE_KEYS = [
   'NIN_VERIFICATION_V3_PREMIUM', 'NIN_VERIFICATION_V3_STANDARD', 'NIN_VERIFICATION_V3_REGULAR',
   'NIN_VERIFICATION_V3_VNIN', 'NIN_VERIFICATION_V3_SMART', 'NIN_VERIFICATION_V3_PORTRAIT', 'NIN_VERIFICATION_V3_PERSONAL',
   'NIN_VERIFICATION_V4_PREMIUM', 'NIN_VERIFICATION_V4_STANDARD', 'NIN_VERIFICATION_V4_REGULAR', 'NIN_VERIFICATION_V4_VNIN', 'NIN_VERIFICATION_V4_PERSONAL',
+  'NIN_VERIFICATION_V5_PREMIUM', 'NIN_VERIFICATION_V5_STANDARD', 'NIN_VERIFICATION_V5_REGULAR', 'NIN_VERIFICATION_V5_VNIN', 'NIN_VERIFICATION_V5_PERSONAL',
   // Same provider-pinned pattern as the NIN verification tiles above, extended to
   // the By-Phone and By-Demographic lookups - a customer can route around a
   // Techhub outage on these too instead of being stuck on the single
@@ -137,8 +139,9 @@ const SERVICE_KEYS = [
   'NIN_PHONE_SLIP_V2_PERSONAL',
   'NIN_PHONE_SLIP_V3_PREMIUM', 'NIN_PHONE_SLIP_V3_STANDARD', 'NIN_PHONE_SLIP_V3_REGULAR', 'NIN_PHONE_SLIP_V3_PERSONAL',
   'NIN_PHONE_SLIP_V4_PREMIUM', 'NIN_PHONE_SLIP_V4_STANDARD', 'NIN_PHONE_SLIP_V4_REGULAR', 'NIN_PHONE_SLIP_V4_PERSONAL',
+  'NIN_PHONE_SLIP_V5_PREMIUM', 'NIN_PHONE_SLIP_V5_STANDARD', 'NIN_PHONE_SLIP_V5_REGULAR', 'NIN_PHONE_SLIP_V5_PERSONAL',
   'NIN_DEMOGRAPHIC_V1',
-  'NIN_DEMOGRAPHIC_V2', 'NIN_DEMOGRAPHIC_V3', 'NIN_DEMOGRAPHIC_V4',
+  'NIN_DEMOGRAPHIC_V2', 'NIN_DEMOGRAPHIC_V3', 'NIN_DEMOGRAPHIC_V4', 'NIN_DEMOGRAPHIC_V5',
   'TECHHUB_DATA_TIN', 'TECHHUB_DATA_TIN_BY_NIN', 'TECHHUB_DATA_TIN_BY_PHONE', 'TECHHUB_DATA_TIN_BY_CAC',
   'TECHHUB_DATA_TCC', 'TECHHUB_DATA_BUSINESS_TAX', 'TECHHUB_DATA_CAC_BASIC', 'TECHHUB_DATA_CAC_PREMIUM',
   'TECHHUB_DATA_CAC_ADVANCE', 'TECHHUB_DATA_SCUML', 'TECHHUB_DATA_VOTERS_CARD', 'TECHHUB_DATA_DRIVERS_LICENSE',
@@ -244,6 +247,11 @@ const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; p
   NIN_VERIFICATION_V4_REGULAR: { label: 'NIN Verification V4 (Regular)', price: 120, provider: 'hubbu' },
   NIN_VERIFICATION_V4_VNIN: { label: 'NIN Verification V4 (VNIN)', price: 120, provider: 'hubbu' },
   NIN_VERIFICATION_V4_PERSONAL: { label: 'NIN Verification V4 (Personal Info)', price: 120, provider: 'hubbu' },
+  NIN_VERIFICATION_V5_PREMIUM: { label: 'NIN Verification V5 (Premium)', price: 120, provider: 'verifyplatform' },
+  NIN_VERIFICATION_V5_STANDARD: { label: 'NIN Verification V5 (Standard)', price: 120, provider: 'verifyplatform' },
+  NIN_VERIFICATION_V5_REGULAR: { label: 'NIN Verification V5 (Regular)', price: 120, provider: 'verifyplatform' },
+  NIN_VERIFICATION_V5_VNIN: { label: 'NIN Verification V5 (VNIN)', price: 120, provider: 'verifyplatform' },
+  NIN_VERIFICATION_V5_PERSONAL: { label: 'NIN Verification V5 (Personal Info)', price: 120, provider: 'verifyplatform' },
   NIN_PHONE_SLIP_V1_PREMIUM: { label: 'NIN Slip V1 (Premium) — by Phone', price: 130, provider: 'techhub' },
   NIN_PHONE_SLIP_V1_STANDARD: { label: 'NIN Slip V1 (Standard) — by Phone', price: 130, provider: 'techhub' },
   NIN_PHONE_SLIP_V1_REGULAR: { label: 'NIN Slip V1 (Regular) — by Phone', price: 130, provider: 'techhub' },
@@ -260,10 +268,15 @@ const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; p
   NIN_PHONE_SLIP_V4_STANDARD: { label: 'NIN Slip V4 (Standard) — by Phone', price: 130, provider: 'hubbu' },
   NIN_PHONE_SLIP_V4_REGULAR: { label: 'NIN Slip V4 (Regular) — by Phone', price: 130, provider: 'hubbu' },
   NIN_PHONE_SLIP_V4_PERSONAL: { label: 'NIN Personal Information Slip V4 — by Phone', price: 130, provider: 'hubbu' },
+  NIN_PHONE_SLIP_V5_PREMIUM: { label: 'NIN Slip V5 (Premium) — by Phone', price: 130, provider: 'verifyplatform' },
+  NIN_PHONE_SLIP_V5_STANDARD: { label: 'NIN Slip V5 (Standard) — by Phone', price: 130, provider: 'verifyplatform' },
+  NIN_PHONE_SLIP_V5_REGULAR: { label: 'NIN Slip V5 (Regular) — by Phone', price: 130, provider: 'verifyplatform' },
+  NIN_PHONE_SLIP_V5_PERSONAL: { label: 'NIN Personal Information Slip V5 — by Phone', price: 130, provider: 'verifyplatform' },
   NIN_DEMOGRAPHIC_V1: { label: 'NIN Slip V1 — by Demographic', price: 130, provider: 'techhub' },
   NIN_DEMOGRAPHIC_V2: { label: 'NIN Slip V2 — by Demographic', price: 130, provider: 'abjiktech' },
   NIN_DEMOGRAPHIC_V3: { label: 'NIN Slip V3 — by Demographic', price: 130, provider: 'franceverified' },
   NIN_DEMOGRAPHIC_V4: { label: 'NIN Slip V4 — by Demographic', price: 130, provider: 'hubbu' },
+  NIN_DEMOGRAPHIC_V5: { label: 'NIN Slip V5 — by Demographic', price: 130, provider: 'verifyplatform' },
   TECHHUB_DATA_TIN: { label: 'TIN Verification', price: 180, provider: 'techhub' },
   TECHHUB_DATA_TIN_BY_NIN: { label: 'Get TIN with NIN', price: 180, provider: 'techhub' },
   TECHHUB_DATA_TIN_BY_PHONE: { label: 'Get TIN with Phone Number', price: 180, provider: 'techhub' },
@@ -488,6 +501,7 @@ export async function submitTechhubDataVerification(params: {
   }
   const price = await getVerificationPrice(definition.key);
   if (price.provider !== 'techhub' && price.provider !== 'verifyplatform') throw new ApiError(503, 'This verification is temporarily unavailable. Please try again later.', 'PROVIDER_NOT_CONFIGURED');
+  if (!await isProviderEnabled(price.provider)) throw new ApiError(503, 'This verification provider is currently disabled.', 'PROVIDER_DISABLED');
   const description = price.label;
   const debit = await debitWallet({
     userId: params.userId,
@@ -705,10 +719,39 @@ async function purchaseSlip(params: {
   retryNoRecordWith?: Partial<Record<VerificationProvider, () => Promise<TechhubSlipResult>>>;
 }): Promise<SlipPurchaseResult> {
   const price = await getVerificationPrice(params.service);
+  const providerCalls: Partial<Record<VerificationProvider, () => Promise<TechhubSlipResult>>> = { ...params.callByProvider };
+  if (!providerCalls.verifyplatform) {
+    const tierValue = params.operational.tier;
+    const tier = (['premium', 'standard', 'regular', 'vnin', 'basic'] as unknown[]).includes(tierValue) ? tierValue as 'premium'|'standard'|'regular'|'vnin'|'basic' : 'regular';
+    const personalTier = tierValue === 'personal';
+    if (params.transactionType === TransactionType.BVN_VERIFICATION && typeof params.pii.bvn === 'string') {
+      const bvnTier = tierValue === 'premium' ? 'premium' : 'standard';
+      providerCalls.verifyplatform = () => verifyPlatformService.bvnSlip(params.pii.bvn as string, bvnTier);
+    } else if (params.operational.mode === 'by_nin' && typeof params.pii.nin === 'string') {
+      providerCalls.verifyplatform = () => verifyPlatformService.ninByNin(params.pii.nin as string, personalTier ? 'regular' : tier);
+    } else if (params.operational.mode === 'by_phone' && typeof params.pii.phone === 'string') {
+      providerCalls.verifyplatform = () => verifyPlatformService.ninByPhone(params.pii.phone as string, personalTier ? 'regular' : (tier === 'premium' || tier === 'standard' ? tier : 'regular'));
+    } else if (params.operational.mode === 'by_demographic' && typeof params.pii.firstname === 'string' && typeof params.pii.lastname === 'string' && typeof params.pii.dob === 'string') {
+      providerCalls.verifyplatform = () => verifyPlatformService.ninByDemographic({ firstname: params.pii.firstname as string, lastname: params.pii.lastname as string, dob: params.pii.dob as string, gender: typeof params.pii.gender === 'string' ? params.pii.gender : undefined });
+    }
+  }
   // A pinned provider (the V1..V4 tiles) is the primary lookup. providerOrder only
   // sequences the fallbacks. It used to be read first, so V2/V4 customers were
   // always sent to Techhub before AbjikTech/Hubbu.
-  const primaryProvider = params.providerOverride ?? params.providerOrder?.[0] ?? price.provider;
+  let primaryProvider = params.providerOverride ?? params.providerOrder?.[0] ?? price.provider;
+  const preferredFallbacks: Exclude<VerificationProvider, 'manual'>[] = params.providerOrder
+    ? [...params.providerOrder.slice(0, 1), 'verifyplatform', ...params.providerOrder.slice(1)]
+    : ['verifyplatform', 'techhub', 'abjiktech', 'hubbu', 'franceverified', 'monnify'];
+  const providerPriority = [...new Set<Exclude<VerificationProvider, 'manual'>>([primaryProvider as Exclude<VerificationProvider, 'manual'>, ...preferredFallbacks])];
+  const enabledProviders = new Set<Exclude<VerificationProvider, 'manual'>>();
+  if (primaryProvider !== 'manual') {
+    for (const provider of providerPriority) {
+      if (await isProviderEnabled(provider) && (provider !== 'verifyplatform' || verifyPlatformService.isConfigured())) enabledProviders.add(provider);
+    }
+    const firstAvailable = providerPriority.find((provider) => enabledProviders.has(provider) && Boolean(providerCalls[provider] || params.retryNoRecordWith?.[provider]));
+    if (!firstAvailable) throw new ApiError(503, 'All configured NIN/BVN verification providers are currently disabled.', 'PROVIDERS_DISABLED');
+    primaryProvider = firstAvailable;
+  }
   if (primaryProvider === 'manual') {
     const debit = await debitWallet({
       userId: params.userId, amount: price.unitPrice, type: params.transactionType, description: params.description,
@@ -723,7 +766,7 @@ async function purchaseSlip(params: {
     }
     return { status: true, message: 'Request received and queued for manual admin processing.', reference: debit.reference, transactionId: debit.transaction.id, balanceAfter: debit.balanceAfter };
   }
-  const call = params.callByProvider[primaryProvider];
+  const call = providerCalls[primaryProvider] ?? params.retryNoRecordWith?.[primaryProvider];
   if (!call) {
     // Admin pointed this service at a provider that has no implementation
     // for it yet (e.g. NIN Personalization has no FranceVerified
@@ -859,11 +902,11 @@ async function purchaseSlip(params: {
   const canFallback = (response: { ok?: boolean; pending?: boolean }) =>
     response.ok !== true && (params.fallbackOnPending === true || response.pending !== true);
   let canTryFallback = canFallback(result);
-  const fallbackProviders = params.providerOrder?.filter((provider) => provider !== primaryProvider)
-    ?? [primaryProvider === 'techhub' ? 'franceverified' : 'techhub'];
+  const fallbackProviders = providerPriority.filter((provider) => provider !== primaryProvider
+    && Boolean(params.retryNoRecordWith?.[provider] || providerCalls[provider]) && enabledProviders.has(provider));
   for (const fallbackProvider of fallbackProviders) {
     if (!canTryFallback) break;
-    const fallbackCall = params.retryNoRecordWith?.[fallbackProvider];
+    const fallbackCall = params.retryNoRecordWith?.[fallbackProvider] ?? providerCalls[fallbackProvider];
     if (!fallbackCall) continue;
     console.info('[verification] ' + params.service + ' returned a definitive failure from ' + actualProvider + '; retrying ' + fallbackProvider);
     if (result.pending) {
@@ -1264,6 +1307,10 @@ const NIN_VERIFICATION_V4_SERVICE_BY_TIER: Record<NinSlipChoice, VerificationSer
   premium: 'NIN_VERIFICATION_V4_PREMIUM', standard: 'NIN_VERIFICATION_V4_STANDARD',
   regular: 'NIN_VERIFICATION_V4_REGULAR', vnin: 'NIN_VERIFICATION_V4_VNIN', personal: 'NIN_VERIFICATION_V4_PERSONAL'
 };
+const NIN_VERIFICATION_V5_SERVICE_BY_TIER: Record<NinSlipChoice, VerificationServiceKey> = {
+  premium: 'NIN_VERIFICATION_V5_PREMIUM', standard: 'NIN_VERIFICATION_V5_STANDARD',
+  regular: 'NIN_VERIFICATION_V5_REGULAR', vnin: 'NIN_VERIFICATION_V5_VNIN', personal: 'NIN_VERIFICATION_V5_PERSONAL'
+};
 
 export function purchaseNinVerificationV1(params: { userId: string; nin: string; tier: NinSlipChoice } & SlipRequestOptions) {
   return purchaseSlip({
@@ -1280,7 +1327,8 @@ export function purchaseNinVerificationV1(params: { userId: string; nin: string;
       techhub: () => params.tier === 'personal'
         ? techhubService.ninPersonalInfoByNin(params.nin)
         : techhubService.ninByNin(params.nin, params.tier),
-      hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier })
+      hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier }),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
     }
   });
 }
@@ -1298,7 +1346,8 @@ export function purchaseNinVerificationV2(params: { userId: string; nin: string;
     background: params.background,
     providerOverride: 'abjiktech',
     callByProvider: {
-      abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal')
+      abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
     }
   });
 }
@@ -1311,7 +1360,10 @@ export function purchaseNinVerificationV3(params: { userId: string; nin: string;
     description: `NIN Verification (V3, ${params.tier})`,
     operational: { mode: 'by_nin', tier: params.tier }, pii: { nin: params.nin }, idempotencyKey: params.idempotencyKey, background: params.background,
     providerOverride: 'franceverified',
-    callByProvider: { franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal') }
+    callByProvider: {
+      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
+    }
   });
 }
 
@@ -1327,12 +1379,53 @@ export function purchaseNinVerificationV4(params: { userId: string; nin: string;
     // (same idea as V4 by phone): Techhub, AbjikTech, then FranceVerified.
     providerOrder: ['hubbu', 'techhub', 'abjiktech', 'franceverified'],
     fallbackOnPending: true,
-    callByProvider: { hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier }) },
+    callByProvider: {
+      hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier }),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
+    },
     retryNoRecordWith: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, params.tier),
       abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
-      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal')
+      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
     }
+  });
+}
+
+export function purchaseNinVerificationV5(params: { userId: string; nin: string; tier: NinSlipChoice } & SlipRequestOptions) {
+  return purchaseSlip({
+    userId: params.userId, service: NIN_VERIFICATION_V5_SERVICE_BY_TIER[params.tier],
+    transactionType: TransactionType.NIN_VERIFICATION, description: `NIN Verification V5 (${params.tier})`,
+    operational: { mode: 'by_nin', tier: params.tier, version: 'v5' }, pii: { nin: params.nin },
+    idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'verifyplatform',
+    callByProvider: { verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier) },
+    retryNoRecordWith: { techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, params.tier) }
+  });
+}
+
+const NIN_PHONE_SLIP_V5_SERVICE_BY_TIER: Record<NinPhoneSlipChoice, VerificationServiceKey> = {
+  premium: 'NIN_PHONE_SLIP_V5_PREMIUM', standard: 'NIN_PHONE_SLIP_V5_STANDARD',
+  regular: 'NIN_PHONE_SLIP_V5_REGULAR', personal: 'NIN_PHONE_SLIP_V5_PERSONAL'
+};
+export function purchaseNinByPhoneV5(params: { userId: string; phone: string; tier: NinPhoneSlipChoice } & SlipRequestOptions) {
+  return purchaseSlip({
+    userId: params.userId, service: NIN_PHONE_SLIP_V5_SERVICE_BY_TIER[params.tier],
+    transactionType: TransactionType.NIN_VERIFICATION, description: `NIN Verification V5 (${params.tier}) by phone`,
+    operational: { mode: 'by_phone', tier: params.tier, version: 'v5' }, pii: { phone: params.phone },
+    idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'verifyplatform',
+    callByProvider: { verifyplatform: () => verifyPlatformService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier) },
+    retryNoRecordWith: { techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier) }
+  });
+}
+
+export function purchaseNinByDemographicV5(params: { userId: string; firstname: string; lastname: string; dob: string; gender?: string } & SlipRequestOptions) {
+  return purchaseSlip({
+    userId: params.userId, service: 'NIN_DEMOGRAPHIC_V5', transactionType: TransactionType.NIN_VERIFICATION,
+    description: 'NIN Verification V5 by demographic', operational: { mode: 'by_demographic', version: 'v5' },
+    pii: { firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender },
+    idempotencyKey: params.idempotencyKey, background: params.background, providerOverride: 'verifyplatform',
+    callByProvider: { verifyplatform: () => verifyPlatformService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }) },
+    retryNoRecordWith: { techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }) }
   });
 }
 
@@ -1689,6 +1782,7 @@ async function submitAsyncService(params: {
   callByProvider: Partial<Record<VerificationProvider, () => Promise<TechhubAsyncSubmitResult>>>;
 }): Promise<AsyncSubmitResult> {
   const price = await getVerificationPrice(params.service);
+  if (price.provider !== 'manual' && !await isProviderEnabled(price.provider)) throw new ApiError(503, 'This verification provider is currently disabled.', 'PROVIDER_DISABLED');
   const hubbuHash = price.provider === 'hubbu' ? hubbuRequestHash(params.userId, params.service, { ...params.operational, ...params.pii }) : undefined;
   if (hubbuHash) {
     const prior = await findPendingHubbuRequest(params.userId, TransactionType.IDENTITY_SERVICE_REQUEST, hubbuHash);

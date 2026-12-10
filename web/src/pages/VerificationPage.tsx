@@ -97,6 +97,14 @@ const nin: Item[] = [
       { id: 'v4-by-demographic', label: 'By Demographic', path: '/verification/nin/by-demographic-v4', fields: ['firstname', 'lastname', 'dob', 'gender'], icon: UserRoundCheck },
     ],
   },
+  {
+    id: 'verification-v5', label: 'NIN Verification V5', path: '', fields: [], icon: SearchCheck,
+    methods: [
+      { id: 'v5-by-nin', label: 'By NIN', path: '/verification/nin/verification-v5', fields: ['nin'], icon: IdCard, tiers: ['premium', 'standard', 'regular', 'vnin', 'personal'] },
+      { id: 'v5-by-phone', label: 'By Phone', path: '/verification/nin/by-phone-v5', fields: ['phone'], icon: Phone, tiers: ['premium', 'standard', 'regular', 'personal'] },
+      { id: 'v5-by-demographic', label: 'By Demographic', path: '/verification/nin/by-demographic-v5', fields: ['firstname', 'lastname', 'dob', 'gender'], icon: UserRoundCheck },
+    ],
+  },
   { id: 'by-phone', label: 'NIN by Phone', path: '/verification/nin/by-phone', fields: ['phone'], icon: Phone, tiers: ['premium', 'standard', 'regular', 'personal'] },
   { id: 'demographic', label: 'NIN Demographic', path: '/verification/nin/by-demographic', fields: ['firstname', 'lastname', 'dob', 'gender'], icon: UserRoundCheck },
   { id: 'validation', label: 'NIN Validation', path: '/verification/nin-validation', fields: ['nin', 'validation_type'], icon: SearchCheck, async: true },
@@ -168,10 +176,12 @@ function keyFor(item: { id: string }, tier = 'premium') {
   if (item.id === 'v2-by-nin') return `NIN_VERIFICATION_V2_${tier === 'personal' ? 'PERSONAL' : name}`;
   if (item.id === 'v3-by-nin') return `NIN_VERIFICATION_V3_${tier === 'personal' ? 'PERSONAL' : name}`;
   if (item.id === 'v4-by-nin') return `NIN_VERIFICATION_V4_${tier === 'personal' ? 'PERSONAL' : name}`;
+  if (item.id === 'v5-by-nin') return `NIN_VERIFICATION_V5_${tier === 'personal' ? 'PERSONAL' : name}`;
   if (item.id === 'v1-by-phone') return `NIN_PHONE_SLIP_V1_${tier === 'personal' ? 'PERSONAL' : name}`;
   if (item.id === 'v2-by-phone') return `NIN_PHONE_SLIP_V2_${tier === 'personal' ? 'PERSONAL' : name}`;
   if (item.id === 'v3-by-phone') return `NIN_PHONE_SLIP_V3_${tier === 'personal' ? 'PERSONAL' : name}`;
   if (item.id === 'v4-by-phone') return `NIN_PHONE_SLIP_V4_${tier === 'personal' ? 'PERSONAL' : name}`;
+  if (item.id === 'v5-by-phone') return `NIN_PHONE_SLIP_V5_${tier === 'personal' ? 'PERSONAL' : name}`;
   if (item.id === 'slip') return `BVN_SLIP_${name}`;
   return (
     {
@@ -180,6 +190,7 @@ function keyFor(item: { id: string }, tier = 'premium') {
       'v2-by-demographic': 'NIN_DEMOGRAPHIC_V2',
       'v3-by-demographic': 'NIN_DEMOGRAPHIC_V3',
       'v4-by-demographic': 'NIN_DEMOGRAPHIC_V4',
+      'v5-by-demographic': 'NIN_DEMOGRAPHIC_V5',
       // 'validation' has no single key any more - each of the 8
       // validation_type choices is its own priced service (see
       // VALIDATION_TYPES above). Resolved separately in selectedPrice below.
