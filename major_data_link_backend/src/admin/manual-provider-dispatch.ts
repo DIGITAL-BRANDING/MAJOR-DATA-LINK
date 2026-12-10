@@ -167,7 +167,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     const idValue = req.params.id;
     const id = Array.isArray(idValue) ? idValue[0] : idValue;
     const provider = field(req, 'provider') as ManualDispatchProvider;
-    if (!['techhub', 'abjiktech', 'franceverified', 'hubbu'].includes(provider)) return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+provider.');
+    if (!['techhub', 'abjiktech', 'franceverified', 'hubbu', 'verifyplatform'].includes(provider)) return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+provider.');
     try {
       const result = source === 'customer'
         ? await dispatchManualCustomerRequest(id, provider)
@@ -192,7 +192,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       if (source === 'partner') {
         const tx = await prisma.partnerTransaction.findUnique({ where: { id } });
         const service = serviceName(tx?.metadata);
-        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
+        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
         const result = service === 'IPE_CLEARANCE' ? await partnerVerification.checkIpeClearance(tx.partnerId, tx.providerRef ?? '')
           : service === 'NIN_PERSONALIZATION' ? await partnerVerification.checkPersonalization(tx.partnerId, tx.providerRef ?? '')
              : service === 'BVN_RETRIEVAL' ? await partnerVerification.checkBvnRetrieval(tx.partnerId, tx.providerRef ?? '')
@@ -203,7 +203,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       if (source === 'customer') {
         const tx = await prisma.transaction.findUnique({ where: { id } });
         const service = serviceName(tx?.metadata);
-        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
+        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
         const result = service === 'IPE_CLEARANCE' ? await checkIpeClearanceStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
           : service === 'NIN_PERSONALIZATION' ? await checkPersonalizationStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
              : service === 'BVN_RETRIEVAL' ? await checkBvnRetrievalStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
