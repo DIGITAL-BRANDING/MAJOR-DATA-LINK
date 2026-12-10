@@ -116,6 +116,8 @@ const EnvSchema = z.object({
   MONNIFY_API_KEY: z.string().optional(),
   MONNIFY_SECRET_KEY: z.string().optional(),
   MONNIFY_NIN_VERIFICATION_COST_NAIRA: z.coerce.number().positive().default(60),
+  // VerifyPlatform NIN/BVN slips, retrieval, validation, personalisation, IPE and lookups.
+  VERIFYPLATFORM_API_KEY: z.string().optional(),
   // Shared bearer token placed in the FranceVerified webhook URL path.
   // Generate a long random value and use the same value in their dashboard.
   FRANCEVERIFIED_WEBHOOK_SECRET: z.preprocess((value) => value === '' ? undefined : value, z.string().min(32).optional()),

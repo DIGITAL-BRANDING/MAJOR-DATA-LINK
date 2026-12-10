@@ -8,6 +8,7 @@ import { franceverifiedSlipAdapter } from './franceverified-slip-adapter.service
 import { abjikTechService, abjikTicketService } from './abjiktech.service.js';
 import { hubbuIsConfigured, hubbuService } from './hubbu.service.js';
 import { monnifyVerificationService } from './monnify-verification.service.js';
+import { verifyPlatformService } from './verifyplatform.service.js';
 import { submitNinValidationFV, checkNinValidationFV } from './franceverified-nin-validation-adapter.service.js';
 import { checkIpeClearanceFV, submitIpeClearanceFV } from './franceverified-ipe-adapter.service.js';
 import { completePartnerPurchase, debitPartnerWallet, reversePartnerPurchase } from './partner-wallet.service.js';
@@ -46,7 +47,7 @@ const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
  * the rest follow in this order (the executor drops the primary and any provider
  * that is not configured). Change the order here and every partner lookup follows.
  */
-export const PARTNER_LOOKUP_ORDER = ['techhub', 'abjiktech', 'hubbu', 'franceverified'] as const;
+export const PARTNER_LOOKUP_ORDER = ['techhub', 'abjiktech', 'hubbu', 'franceverified', 'verifyplatform'] as const;
 
 async function callPartnerSlipProvider(service: string, provider: VerificationProvider, reference: string, call: () => Promise<TechhubSlipResult>): Promise<TechhubSlipResult> {
   const startedAt = Date.now();
@@ -274,11 +275,11 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
     const service = metadata?.service;
     const ticketId = transaction.providerRef!;
     if (service === 'NIN_PERSONALIZATION') {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkPersonalization(id), abjiktech: (id: string) => abjikTicketService.checkPersonalization(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkPersonalization(id), abjiktech: (id: string) => abjikTicketService.checkPersonalization(id), verifyplatform: (id: string) => verifyPlatformService.checkPersonalization(id) } });
     } else if (service === 'IPE_CLEARANCE') {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkIpeClearance(id), abjiktech: (id: string) => abjikTicketService.checkIpeClearance(id), franceverified: (id: string) => checkIpeClearanceFV(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkIpeClearance(id), abjiktech: (id: string) => abjikTicketService.checkIpeClearance(id), franceverified: (id: string) => checkIpeClearanceFV(id), verifyplatform: (id: string) => verifyPlatformService.checkIpe(id) } });
     } else if (typeof service === 'string' && service.startsWith('NIN_VALIDATION_')) {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkNinValidation(id), abjiktech: (id: string) => abjikTicketService.checkNinValidation(id), franceverified: (id: string) => checkNinValidationFV(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkNinValidation(id), abjiktech: (id: string) => abjikTicketService.checkNinValidation(id), franceverified: (id: string) => checkNinValidationFV(id), verifyplatform: (id: string) => verifyPlatformService.checkNinValidation(id) } });
     }
   }));
 }
@@ -592,7 +593,7 @@ export const partnerVerification = {
       description: `NIN Verification ${version === 'managed' ? 'managed ' : `${version.toUpperCase()} `}(${tier}) by NIN`,
       operational: { mode: 'by_nin', tier, version }, pii: { nin }, idempotencyKey,
       background,
-      providerOverride: 'techhub',
+      ...(version === 'managed' ? {} : { providerOverride: 'techhub' as const }),
       fallbackProviders: PARTNER_LOOKUP_ORDER,
       ...(version === 'v2' ? { fallbackService: v1Services[tier] } : {}),
       callByProvider: {
@@ -600,7 +601,8 @@ export const partnerVerification = {
         abjiktech: () => abjikTechService.ninByNin(nin, tier),
         hubbu: () => hubbuService.verifyNin({ method: 'nin', nin, slip_type: tier }),
         franceverified: () => franceverifiedSlipAdapter.ninByNin(nin, tier === 'premium' ? 'premium' : undefined),
-        monnify: () => monnifyVerificationService.ninByNin(nin, tier)
+        monnify: () => monnifyVerificationService.ninByNin(nin, tier),
+        verifyplatform: () => verifyPlatformService.ninByNin(nin, tier)
       }
     });
   },
@@ -628,7 +630,8 @@ export const partnerVerification = {
         techhub: () => techhubService.ninByPhone(phone, tier),
         abjiktech: () => abjikTechService.ninByPhone(phone, tier),
         franceverified: () => franceverifiedSlipAdapter.ninByPhone(phone, tier === 'premium' ? 'premium' : undefined),
-        hubbu: () => hubbuService.verifyNin({ method: 'phone', phone, slip_type: tier })
+        hubbu: () => hubbuService.verifyNin({ method: 'phone', phone, slip_type: tier }),
+        verifyplatform: () => verifyPlatformService.ninByPhone(phone, tier)
       }
     });
   },
@@ -643,33 +646,33 @@ export const partnerVerification = {
   ninPersonalInfo: (partnerId: string, nin: string, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: 'NIN_PERSONAL_INFO_SLIP', type: TransactionType.NIN_VERIFICATION,
     description: 'NIN personal information slip by NIN', operational: { mode: 'by_nin', tier: 'personal' }, pii: { nin }, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: PARTNER_LOOKUP_ORDER,
-    callByProvider: { techhub: () => techhubService.ninPersonalInfoByNin(nin), abjiktech: () => abjikTechService.ninByNin(nin, 'regular', true), hubbu: () => hubbuService.verifyNin({ method: 'nin', nin, slip_type: 'standard' }), franceverified: () => franceverifiedSlipAdapter.ninByNin(nin, undefined, true), monnify: () => monnifyVerificationService.ninPersonalInfoByNin(nin) }
+    fallbackProviders: PARTNER_LOOKUP_ORDER,
+    callByProvider: { techhub: () => techhubService.ninPersonalInfoByNin(nin), abjiktech: () => abjikTechService.ninByNin(nin, 'regular', true), hubbu: () => hubbuService.verifyNin({ method: 'nin', nin, slip_type: 'standard' }), franceverified: () => franceverifiedSlipAdapter.ninByNin(nin, undefined, true), monnify: () => monnifyVerificationService.ninPersonalInfoByNin(nin), verifyplatform: () => verifyPlatformService.ninByNin(nin, 'regular') }
   }),
   ninPersonalInfoByPhone: (partnerId: string, phone: string, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: 'NIN_PHONE_PERSONAL_INFO_SLIP', type: TransactionType.NIN_VERIFICATION,
     description: 'NIN personal information slip by phone', operational: { mode: 'by_phone', tier: 'personal' }, pii: { phone }, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: PARTNER_LOOKUP_ORDER,
-    callByProvider: { techhub: () => techhubService.ninPersonalInfoByPhone(phone), abjiktech: () => abjikTechService.ninByPhone(phone, 'regular', true), hubbu: () => hubbuService.verifyNin({ method: 'phone', phone, slip_type: 'standard' }), franceverified: () => franceverifiedSlipAdapter.ninByPhone(phone, undefined, true) }
+    fallbackProviders: PARTNER_LOOKUP_ORDER,
+    callByProvider: { techhub: () => techhubService.ninPersonalInfoByPhone(phone), abjiktech: () => abjikTechService.ninByPhone(phone, 'regular', true), hubbu: () => hubbuService.verifyNin({ method: 'phone', phone, slip_type: 'standard' }), franceverified: () => franceverifiedSlipAdapter.ninByPhone(phone, undefined, true), verifyplatform: () => verifyPlatformService.ninByPhone(phone, 'regular') }
   }),
   ninByDemographic: (partnerId: string, values: { firstname: string; lastname: string; dob: string; gender?: string }, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: 'NIN_DEMOGRAPHIC', type: TransactionType.NIN_VERIFICATION,
     description: 'NIN slip by demographic details', operational: { mode: 'by_demographic' }, pii: values, idempotencyKey, background,
-    providerOverride: 'techhub', fallbackProviders: PARTNER_LOOKUP_ORDER, fallbackOnPending: true,
-    callByProvider: { techhub: () => techhubService.ninByDemographic(values), abjiktech: () => abjikTechService.ninByDemographic(values), hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: values.firstname, last_name: values.lastname, dob: values.dob, gender: values.gender }), franceverified: () => franceverifiedSlipAdapter.ninByDemographic(values) }
+    fallbackProviders: PARTNER_LOOKUP_ORDER, fallbackOnPending: true,
+    callByProvider: { techhub: () => techhubService.ninByDemographic(values), abjiktech: () => abjikTechService.ninByDemographic(values), hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: values.firstname, last_name: values.lastname, dob: values.dob, gender: values.gender }), franceverified: () => franceverifiedSlipAdapter.ninByDemographic(values), verifyplatform: () => verifyPlatformService.ninByDemographic(values) }
   }),
   bvnSlip: (partnerId: string, bvn: string, tier: TechhubBvnTier, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: ({ premium: 'BVN_SLIP_PREMIUM', standard: 'BVN_SLIP_STANDARD' } as const)[tier], type: TransactionType.BVN_VERIFICATION,
     description: `BVN slip (${tier})`, operational: { tier }, pii: { bvn }, idempotencyKey, background,
-    providerOverride: 'franceverified', fallbackProviders: ['techhub', 'abjiktech', 'hubbu'], fallbackOnPending: true,
-    callByProvider: { techhub: () => techhubService.bvnSlip(bvn, tier), abjiktech: () => abjikTechService.bvnSlip(bvn, tier), hubbu: () => hubbuService.verifyBvn(bvn, tier), franceverified: () => franceverifiedSlipAdapter.bvnSlip(bvn, tier) }
+    fallbackProviders: ['techhub', 'abjiktech', 'hubbu', 'verifyplatform'], fallbackOnPending: true,
+    callByProvider: { techhub: () => techhubService.bvnSlip(bvn, tier), abjiktech: () => abjikTechService.bvnSlip(bvn, tier), hubbu: () => hubbuService.verifyBvn(bvn, tier), franceverified: () => franceverifiedSlipAdapter.bvnSlip(bvn, tier), verifyplatform: () => verifyPlatformService.bvnSlip(bvn, tier) }
   }),
   submitNinValidation: (partnerId: string, nin: string, validationType: string | undefined, idempotencyKey: string) => {
     const services: Record<string, VerificationServiceKey> = { nin_validation: 'NIN_VALIDATION_GENERAL', no_record: 'NIN_VALIDATION_NO_RECORD', sim: 'NIN_VALIDATION_SIM', bank_validation: 'NIN_VALIDATION_BANK', update_records: 'NIN_VALIDATION_UPDATE_RECORDS', modification: 'NIN_VALIDATION_MODIFICATION', photo_error: 'NIN_VALIDATION_PHOTO_ERROR', 'v.nin_validation': 'NIN_VALIDATION_VNIN' };
     const type = validationType ?? 'nin_validation';
-    return submitPartnerAsync({ partnerId, service: services[type] ?? 'NIN_VALIDATION_GENERAL', description: `NIN validation (${type})`, operational: { validation_type: type }, pii: { nin }, idempotencyKey, callByProvider: { techhub: () => techhubService.submitNinValidation(nin, validationType), franceverified: () => submitNinValidationFV(nin, validationType) } });
+    return submitPartnerAsync({ partnerId, service: services[type] ?? 'NIN_VALIDATION_GENERAL', description: `NIN validation (${type})`, operational: { validation_type: type }, pii: { nin }, idempotencyKey, callByProvider: { techhub: () => techhubService.submitNinValidation(nin, validationType), franceverified: () => submitNinValidationFV(nin, validationType), verifyplatform: () => verifyPlatformService.submitNinValidation(nin, type) } });
   },
-  checkNinValidation: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkNinValidation(id), abjiktech: (id) => abjikTicketService.checkNinValidation(id), franceverified: (id) => checkNinValidationFV(id) } }),
+  checkNinValidation: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkNinValidation(id), abjiktech: (id) => abjikTicketService.checkNinValidation(id), franceverified: (id) => checkNinValidationFV(id), verifyplatform: (id) => verifyPlatformService.checkNinValidation(id) } }),
   submitIpeClearance: (partnerId: string, trackingId: string, ipeType: IpeClearanceType, idempotencyKey: string, clientReference?: string) => submitPartnerAsync({
     partnerId,
     service: 'IPE_CLEARANCE',
@@ -678,16 +681,16 @@ export const partnerVerification = {
     pii: { tracking_id: trackingId },
     idempotencyKey,
     partnerIpeType: ipeType,
-    callByProvider: { techhub: () => techhubService.submitIpeClearance(trackingId, ipeType), franceverified: () => submitIpeClearanceFV(trackingId, ipeType) }
+    callByProvider: { techhub: () => techhubService.submitIpeClearance(trackingId, ipeType), franceverified: () => submitIpeClearanceFV(trackingId, ipeType), verifyplatform: () => ipeType === 'modification_ipe' ? verifyPlatformService.submitIpeModification(trackingId) : verifyPlatformService.submitIpe(trackingId) }
   }),
-  checkIpeClearance: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id) } }),
-  submitPersonalization: (partnerId: string, trackingId: string, idempotencyKey: string) => submitPartnerAsync({ partnerId, service: 'NIN_PERSONALIZATION', description: 'NIN personalization request', operational: {}, pii: { tracking_id: trackingId }, idempotencyKey, callByProvider: { techhub: () => techhubService.submitPersonalization(trackingId) } }),
-  checkPersonalization: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkPersonalization(id), abjiktech: (id) => abjikTicketService.checkPersonalization(id) } }),
+  checkIpeClearance: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), verifyplatform: (id) => verifyPlatformService.checkIpe(id) } }),
+  submitPersonalization: (partnerId: string, trackingId: string, idempotencyKey: string) => submitPartnerAsync({ partnerId, service: 'NIN_PERSONALIZATION', description: 'NIN personalization request', operational: {}, pii: { tracking_id: trackingId }, idempotencyKey, callByProvider: { techhub: () => techhubService.submitPersonalization(trackingId), verifyplatform: () => verifyPlatformService.submitPersonalization(trackingId) } }),
+  checkPersonalization: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkPersonalization(id), abjiktech: (id) => abjikTicketService.checkPersonalization(id), verifyplatform: (id) => verifyPlatformService.checkPersonalization(id) } }),
   submitBvnRetrieval: (partnerId: string, values: { first_name: string; last_name: string; phone_number: string }, idempotencyKey: string) => submitPartnerAsync({
     partnerId, service: 'BVN_RETRIEVAL', description: 'BVN retrieval by phone number', operational: { retrieval_method: 'phone' }, pii: values,
-    idempotencyKey, forceManual: true, callByProvider: {}
+    idempotencyKey, callByProvider: { verifyplatform: () => verifyPlatformService.submitBvnRetrieval(values.phone_number, values.first_name, values.last_name) }
   }),
   checkBvnRetrieval: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: {
-    techhub: (id) => techhubService.checkBvnRetrieval(id), abjiktech: (id) => abjikTicketService.checkBvnRetrieval(id)
+    techhub: (id) => techhubService.checkBvnRetrieval(id), abjiktech: (id) => abjikTicketService.checkBvnRetrieval(id), verifyplatform: (id) => verifyPlatformService.checkBvnRetrieval(id)
   } })
 };

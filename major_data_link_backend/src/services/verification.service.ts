@@ -25,6 +25,7 @@ import { submitNinValidationFV, checkNinValidationFV } from './franceverified-ni
 import { checkIpeClearanceFV, submitIpeClearanceFV } from './franceverified-ipe-adapter.service.js';
 import { hubbuService, hubbuIdempotencyKey, hubbuRequestHash } from './hubbu.service.js';
 import { monnifyVerificationService } from './monnify-verification.service.js';
+import { verifyPlatformService } from './verifyplatform.service.js';
 import { notifyUser } from './notification.service.js';
 import { enqueueUserNotificationDelivery } from './notification-delivery.service.js';
 
@@ -41,7 +42,7 @@ const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
  * franceverified-slip-adapter.service.ts).
  */
 /** `manual` keeps an accepted request in our encrypted queue for an admin. */
-export type VerificationProvider = 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'monnify' | 'manual';
+export type VerificationProvider = 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'monnify' | 'verifyplatform' | 'manual';
 
 /**
  * Emits operational timing and the selected service provider: no user ID,
@@ -142,7 +143,7 @@ const SERVICE_KEYS = [
   'TECHHUB_DATA_TCC', 'TECHHUB_DATA_BUSINESS_TAX', 'TECHHUB_DATA_CAC_BASIC', 'TECHHUB_DATA_CAC_PREMIUM',
   'TECHHUB_DATA_CAC_ADVANCE', 'TECHHUB_DATA_SCUML', 'TECHHUB_DATA_VOTERS_CARD', 'TECHHUB_DATA_DRIVERS_LICENSE',
   'TECHHUB_DATA_PASSPORT', 'TECHHUB_DATA_PLATE_NUMBER', 'TECHHUB_DATA_PLATE_ADVANCE', 'TECHHUB_DATA_VIN_CHASSIS',
-  'TECHHUB_DATA_BANK_ACCOUNT', 'TECHHUB_DATA_BANK_ACCOUNT_MATCH', 'TECHHUB_DATA_METER_ADDRESS'
+  'TECHHUB_DATA_BANK_ACCOUNT', 'TECHHUB_DATA_BANK_ACCOUNT_MATCH', 'TECHHUB_DATA_METER_ADDRESS', 'TECHHUB_DATA_BVN_BANK_VERIFY'
 ] as const;
 
 export type VerificationServiceKey = (typeof SERVICE_KEYS)[number];
@@ -171,7 +172,7 @@ const IPE_PARTNER_PRICE_SERVICE: Record<IpeClearanceType, VerificationServiceKey
  * or the AdminJS "Verification Pricing" page. Nothing here needs a
  * redeploy to change afterward - only affects rows not yet created.
  */
-const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; provider?: VerificationProvider }> = {
+const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; provider?: VerificationProvider; isActive?: boolean }> = {
   NIN_SLIP_PREMIUM: { label: 'NIN Slip (Premium) — by NIN', price: 120 },
   NIN_SLIP_STANDARD: { label: 'NIN Slip (Standard) — by NIN', price: 120 },
   NIN_SLIP_REGULAR: { label: 'NIN Slip (Regular) — by NIN', price: 120 },
@@ -281,7 +282,8 @@ const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; p
   TECHHUB_DATA_VIN_CHASSIS: { label: 'Vehicle Chassis / VIN', price: 130, provider: 'techhub' },
   TECHHUB_DATA_BANK_ACCOUNT: { label: 'Bank Account Name', price: 40, provider: 'techhub' },
   TECHHUB_DATA_BANK_ACCOUNT_MATCH: { label: 'Bank Account Name Match', price: 40, provider: 'techhub' },
-  TECHHUB_DATA_METER_ADDRESS: { label: 'Electricity Meter Address', price: 280, provider: 'techhub' }
+  TECHHUB_DATA_METER_ADDRESS: { label: 'Electricity Meter Address', price: 280, provider: 'techhub' },
+  TECHHUB_DATA_BVN_BANK_VERIFY: { label: 'BVN and Bank Account Match', price: 0, provider: 'verifyplatform', isActive: false }
 };
 
 // Maps the validation_type string Techhub's API (and our own zod enum in
@@ -320,7 +322,8 @@ async function getOrCreateVerificationPricingRow(service: VerificationServiceKey
         service,
         provider: defaults.provider ?? 'techhub',
         label: defaults.label,
-        providerCostKobo: priceToKobo(defaults.price)
+        providerCostKobo: priceToKobo(defaults.price),
+        ...(defaults.isActive === false ? { isActive: false } : {})
       }
     });
   } catch (error) {
@@ -407,7 +410,7 @@ export async function listVerificationPricesForAdmin() {
   return rows.map((row) => ({
     service: row.service,
     label: row.label,
-    provider: DEFAULTS[row.service as VerificationServiceKey].provider ?? row.provider,
+    provider: row.provider as VerificationProvider,
     provider_cost: koboToNaira(row.providerCostKobo),
     selling_price: row.sellingPriceKobo ? koboToNaira(row.sellingPriceKobo) : null,
     partner_selling_price: row.partnerSellingPriceKobo ? koboToNaira(row.partnerSellingPriceKobo) : null,
@@ -434,10 +437,16 @@ const TECHHUB_DATA_VERIFY_SERVICES = {
   vin_chassis: { key: 'TECHHUB_DATA_VIN_CHASSIS', fields: ['vin'] },
   bank_account: { key: 'TECHHUB_DATA_BANK_ACCOUNT', fields: ['number', 'bank_code'] },
   bank_account_match: { key: 'TECHHUB_DATA_BANK_ACCOUNT_MATCH', fields: ['number', 'bank_code', 'customer_name'] },
-  meter_address: { key: 'TECHHUB_DATA_METER_ADDRESS', fields: ['meter_number', 'electricity_company'] }
+  meter_address: { key: 'TECHHUB_DATA_METER_ADDRESS', fields: ['meter_number', 'electricity_company'] },
+  bvn_bank_verify: { key: 'TECHHUB_DATA_BVN_BANK_VERIFY', fields: ['bvn', 'bankCode', 'bankAccount'] }
 } as const satisfies Record<string, { key: VerificationServiceKey; fields: readonly string[] }>;
 
 export type TechhubDataVerifyCode = keyof typeof TECHHUB_DATA_VERIFY_SERVICES;
+export async function getDataVerificationProviders() {
+  const entries = Object.entries(TECHHUB_DATA_VERIFY_SERVICES) as Array<[TechhubDataVerifyCode, (typeof TECHHUB_DATA_VERIFY_SERVICES)[TechhubDataVerifyCode]]>;
+  const rows = await Promise.all(entries.map(async ([service, definition]) => [service, (await getOrCreateVerificationPricingRow(definition.key)).provider as VerificationProvider] as const));
+  return Object.fromEntries(rows) as Record<TechhubDataVerifyCode, VerificationProvider>;
+}
 export type TechhubDataVerifySubmission = {
   reference: string;
   transactionId: string;
@@ -474,8 +483,11 @@ export async function submitTechhubDataVerification(params: {
   if (['cac_basic', 'cac_premium', 'cac_advance'].includes(params.service) && !['RC', 'BN', 'IT', 'LP', 'LLP'].includes(fields.company_type.toUpperCase())) {
     throw new ApiError(400, 'Company type must be RC, BN, IT, LP or LLP.', 'INVALID_VERIFICATION_FIELD');
   }
+  if (params.service === 'bvn_bank_verify' && (!/^22\d{9}$/.test(fields.bvn) || !/^\d{6}$/.test(fields.bankCode) || !/^\d{10}$/.test(fields.bankAccount))) {
+    throw new ApiError(400, 'Enter a valid 11-digit BVN, 6-digit bank code and 10-digit bank account number.', 'INVALID_VERIFICATION_FIELD');
+  }
   const price = await getVerificationPrice(definition.key);
-  if (price.provider !== 'techhub') throw new ApiError(503, 'This verification is temporarily unavailable. Please try again later.', 'PROVIDER_NOT_CONFIGURED');
+  if (price.provider !== 'techhub' && price.provider !== 'verifyplatform') throw new ApiError(503, 'This verification is temporarily unavailable. Please try again later.', 'PROVIDER_NOT_CONFIGURED');
   const description = price.label;
   const debit = await debitWallet({
     userId: params.userId,
@@ -485,7 +497,7 @@ export async function submitTechhubDataVerification(params: {
     metadata: { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice, pii: sealPII({ fields }) } as Prisma.InputJsonValue,
     idempotencyKey: params.idempotencyKey,
     costKobo: price.providerCostKobo,
-    provider: 'techhub'
+    provider: price.provider
   });
   if (debit.reused) {
     const metadata = debit.transaction.metadata as Record<string, unknown> | null;
@@ -504,18 +516,30 @@ export async function submitTechhubDataVerification(params: {
 
   let result: TechhubDataVerifyResult;
   try {
-    result = await timedVerificationCall(definition.key, 'lookup', () => techhubService.dataVerify(params.service, fields), {
-      provider: 'techhub', succeeded: (value) => value.ok
-    });
+    result = await timedVerificationCall(definition.key, 'lookup', async () => {
+      if (price.provider === 'verifyplatform') {
+        const raw = await verifyPlatformService.lookup(params.service, fields);
+        const body = raw as Record<string, unknown>;
+        const status = String(body.status ?? '').toLowerCase();
+        return {
+          ok: status === 'success' || status === 'not_found',
+          message: typeof body.message === 'string' ? body.message : 'VerifyPlatform lookup completed.',
+          responseCode: typeof body.response_code === 'string' ? body.response_code : undefined,
+          data: body.data && typeof body.data === 'object' ? body.data as Record<string, unknown> : undefined,
+          raw
+        };
+      }
+      return techhubService.dataVerify(params.service, fields);
+    }, { provider: price.provider, succeeded: (value) => value.ok });
   } catch (error) {
     // A transport timeout can happen after an upstream accepted the request.
     // Keep it pending for reconciliation instead of risking a duplicate debit.
     const message = error instanceof Error ? error.message : 'Provider response could not be confirmed.';
     await prisma.transaction.update({ where: { id: debit.transaction.id }, data: {
-      provider: 'techhub', providerRef: `DATA-RECONCILE-${debit.reference}`,
+      provider: price.provider, providerRef: `${price.provider.toUpperCase()}-DATA-RECONCILE-${debit.reference}`,
       metadata: { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice, provider_outcome: 'unknown', pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, { provider_error: message }) } as Prisma.InputJsonValue
     } });
-    await flagPendingReconciliation({ transactionId: debit.transaction.id, provider: 'techhub', providerRef: `DATA-RECONCILE-${debit.reference}`, providerMessage: message, rawStatus: { service: params.service } });
+    await flagPendingReconciliation({ transactionId: debit.transaction.id, provider: price.provider, providerRef: `${price.provider.toUpperCase()}-DATA-RECONCILE-${debit.reference}`, providerMessage: message, rawStatus: { service: params.service } });
     return { reference: debit.reference, transactionId: debit.transaction.id, service: params.service,
       message: 'The provider response is delayed. Your request is being checked; please do not submit it again.',
       balanceAfter: debit.balanceAfter, processing: true };
@@ -523,7 +547,7 @@ export async function submitTechhubDataVerification(params: {
 
   if (!result.ok) {
     await prisma.transaction.update({ where: { id: debit.transaction.id }, data: {
-      status: TransactionStatus.FAILED, provider: 'techhub', providerRef: undefined,
+      status: TransactionStatus.FAILED, provider: price.provider, providerRef: undefined,
       metadata: { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice, provider_outcome: 'failed', provider_message: result.message,
         pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, { provider_raw_response: result.raw }) } as Prisma.InputJsonValue
     } });
@@ -533,9 +557,14 @@ export async function submitTechhubDataVerification(params: {
 
   const completedMetadata = { service: definition.key, upstream_service: params.service, unit_price: price.unitPrice,
     pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, { result: result.data, provider_raw_response: result.raw }) } as Prisma.InputJsonValue;
-  await prisma.transaction.update({ where: { id: debit.transaction.id }, data: { status: TransactionStatus.SUCCESS, provider: 'techhub', providerRef: undefined, metadata: completedMetadata } });
-  void recordProviderDebit({ provider: 'techhub', amountKobo: price.providerCostKobo, relatedTransactionId: debit.transaction.id, description }).catch((error) => {
-    console.error('[provider-ledger] failed to record Techhub data verification debit', debit.transaction.id, error);
+  const actualCostValue = price.provider === 'verifyplatform' && result.raw && typeof result.raw === 'object'
+    ? (result.raw as Record<string, unknown>).price
+    : undefined;
+  const actualCost = typeof actualCostValue === 'number' ? actualCostValue : typeof actualCostValue === 'string' ? Number(actualCostValue) : Number.NaN;
+  const costKobo = Number.isFinite(actualCost) && actualCost >= 0 ? nairaToKobo(actualCost) : price.providerCostKobo;
+  await prisma.transaction.update({ where: { id: debit.transaction.id }, data: { status: TransactionStatus.SUCCESS, provider: price.provider, providerRef: undefined, costKobo, metadata: completedMetadata } });
+  void recordProviderDebit({ provider: price.provider, amountKobo: costKobo, relatedTransactionId: debit.transaction.id, description }).catch((error) => {
+    console.error(`[provider-ledger] failed to record ${price.provider} data verification debit`, debit.transaction.id, error);
   });
   return { reference: debit.reference, transactionId: debit.transaction.id, service: params.service,
     message: result.message || 'Verification completed successfully.', data: result.data, balanceAfter: debit.balanceAfter };
@@ -1185,7 +1214,8 @@ export function purchaseNinByNin(params: { userId: string; nin: string; tier: Ni
         ? monnifyVerificationService.ninPersonalInfoByNin(params.nin)
         : monnifyVerificationService.ninByNin(params.nin, params.tier),
       // Same data for every tier; only the rendered layout differs.
-      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal')
+      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
     },
     // The regular admin-routed tile can use the same provider coverage as
     // V1/V2 if one provider's dataset cannot find an otherwise valid NIN.
@@ -1194,7 +1224,8 @@ export function purchaseNinByNin(params: { userId: string; nin: string; tier: Ni
     retryNoRecordWith: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, params.tier),
       abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
-      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal')
+      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
     }
   });
 }
@@ -1325,7 +1356,8 @@ export function purchaseNinByPhone(params: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
       abjiktech: () => abjikTechService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
       hubbu: () => hubbuService.verifyNin({ method: 'phone', phone: params.phone, slip_type: params.tier === 'personal' ? 'standard' : params.tier }),
-      franceverified: () => franceverifiedSlipAdapter.ninByPhone(params.phone, franceSlipTier(params.tier), params.tier === 'personal')
+      franceverified: () => franceverifiedSlipAdapter.ninByPhone(params.phone, franceSlipTier(params.tier), params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByPhone(params.phone, params.tier === 'personal' ? 'regular' : params.tier)
     },
     retryNoRecordWith: {
       techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByPhone(params.phone) : techhubService.ninByPhone(params.phone, params.tier),
@@ -1480,7 +1512,8 @@ export function purchaseNinByDemographic(params: {
           gender: params.gender
         }),
       abjiktech: () => abjikTechService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
-      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender })
+      hubbu: () => hubbuService.verifyNin({ method: 'demo', first_name: params.firstname, last_name: params.lastname, dob: params.dob, gender: params.gender }),
+      verifyplatform: () => verifyPlatformService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender })
     },
     retryNoRecordWith: {
       techhub: () => techhubService.ninByDemographic({ firstname: params.firstname, lastname: params.lastname, dob: params.dob, gender: params.gender }),
@@ -1602,6 +1635,7 @@ export function purchaseBvnSlip(params: { userId: string; bvn: string; tier: Tec
       abjiktech: () => abjikTechService.bvnSlip(params.bvn, params.tier),
       franceverified: () => franceverifiedSlipAdapter.bvnSlip(params.bvn, params.tier),
       hubbu: () => hubbuService.verifyBvn(params.bvn, params.tier),
+      verifyplatform: () => verifyPlatformService.bvnSlip(params.bvn, params.tier),
     },
     retryNoRecordWith: {
       techhub: () => techhubService.bvnSlip(params.bvn, params.tier),
@@ -1946,7 +1980,8 @@ export function submitNinValidation(params: { userId: string; nin: string; valid
     idempotencyKey: params.idempotencyKey,
     callByProvider: {
       techhub: () => techhubService.submitNinValidation(params.nin, params.validationType),
-      franceverified: () => submitNinValidationFV(params.nin, params.validationType)
+      franceverified: () => submitNinValidationFV(params.nin, params.validationType),
+      verifyplatform: () => verifyPlatformService.submitNinValidation(params.nin, params.validationType ?? 'nin_validation')
     }
   });
 }
@@ -1957,7 +1992,8 @@ export function checkNinValidationStatus(params: { userId: string; ticketId: str
     callByProvider: {
       techhub: (id) => techhubService.checkNinValidation(id),
       abjiktech: (id) => abjikTicketService.checkNinValidation(id),
-      franceverified: (id) => checkNinValidationFV(id)
+      franceverified: (id) => checkNinValidationFV(id),
+      verifyplatform: (id) => verifyPlatformService.checkNinValidation(id)
     }
   });
 }
@@ -1972,7 +2008,8 @@ export function submitPersonalization(params: { userId: string; trackingId: stri
     idempotencyKey: params.idempotencyKey,
     callByProvider: {
       techhub: () => techhubService.submitPersonalization(params.trackingId),
-      hubbu: () => hubbuService.submit('/nin/personalization', { nin: params.trackingId, payload: { tracking_id: params.trackingId } })
+      hubbu: () => hubbuService.submit('/nin/personalization', { nin: params.trackingId, payload: { tracking_id: params.trackingId } }),
+      verifyplatform: () => verifyPlatformService.submitPersonalization(params.trackingId)
     }
   });
 }
@@ -1980,7 +2017,7 @@ export function checkPersonalizationStatus(params: { userId: string; ticketId: s
   return checkAsyncServiceStatus({
     userId: params.userId,
     ticketId: params.ticketId,
-    callByProvider: { techhub: (id) => techhubService.checkPersonalization(id), abjiktech: (id) => abjikTicketService.checkPersonalization(id), hubbu: hubbuPendingStatus }
+    callByProvider: { techhub: (id) => techhubService.checkPersonalization(id), abjiktech: (id) => abjikTicketService.checkPersonalization(id), hubbu: hubbuPendingStatus, verifyplatform: (id) => verifyPlatformService.checkPersonalization(id) }
   });
 }
 
@@ -1998,17 +2035,14 @@ export function submitBvnRetrieval(params: {
     operational: {},
     pii: { first_name: params.firstName, last_name: params.lastName, phone_number: params.phoneNumber },
     idempotencyKey: params.idempotencyKey,
-    forceManual: true,
-    // BVN Retrieval is intentionally queued for an admin to choose a provider
-    // from Manual Provider Dispatch, matching the partner API workflow.
-    callByProvider: {}
+    callByProvider: { verifyplatform: () => verifyPlatformService.submitBvnRetrieval(params.phoneNumber, params.firstName, params.lastName) }
   });
 }
 export function checkBvnRetrievalStatus(params: { userId: string; ticketId: string }) {
   return checkAsyncServiceStatus({
     userId: params.userId,
     ticketId: params.ticketId,
-    callByProvider: { techhub: (id) => techhubService.checkBvnRetrieval(id), abjiktech: (id) => abjikTicketService.checkBvnRetrieval(id), hubbu: hubbuPendingStatus }
+    callByProvider: { techhub: (id) => techhubService.checkBvnRetrieval(id), abjiktech: (id) => abjikTicketService.checkBvnRetrieval(id), hubbu: hubbuPendingStatus, verifyplatform: (id) => verifyPlatformService.checkBvnRetrieval(id) }
   });
 }
 
@@ -2028,7 +2062,10 @@ export function submitIpeClearance(params: {
     callByProvider: {
       techhub: () => techhubService.submitIpeClearance(params.trackingId, params.ipeType),
       franceverified: () => submitIpeClearanceFV(params.trackingId, params.ipeType),
-      hubbu: () => hubbuService.submit('/ipe/clearance', { payload: { tracking_id: params.trackingId, ipe_type: params.ipeType } })
+      hubbu: () => hubbuService.submit('/ipe/clearance', { payload: { tracking_id: params.trackingId, ipe_type: params.ipeType } }),
+      verifyplatform: () => params.ipeType === 'modification_ipe'
+        ? verifyPlatformService.submitIpeModification(params.trackingId)
+        : verifyPlatformService.submitIpe(params.trackingId)
     }
   });
 }
@@ -2036,7 +2073,7 @@ export function checkIpeClearanceStatus(params: { userId: string; ticketId: stri
   return checkAsyncServiceStatus({
     userId: params.userId,
     ticketId: params.ticketId,
-    callByProvider: { techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), hubbu: hubbuPendingStatus }
+    callByProvider: { techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), hubbu: hubbuPendingStatus, verifyplatform: (id) => verifyPlatformService.checkIpe(id) }
   });
 }
 

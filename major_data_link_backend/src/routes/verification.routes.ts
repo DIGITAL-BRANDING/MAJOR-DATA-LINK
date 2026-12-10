@@ -13,6 +13,7 @@ import {
   checkNinValidationStatus,
   checkPersonalizationStatus,
   decryptTransactionPII,
+  getDataVerificationProviders,
   getSlipStatus,
   listVerificationPrices,
   purchaseBvnSlip,
@@ -39,6 +40,7 @@ import {
   submitNinValidation,
   submitPersonalization
 } from '../services/verification.service.js';
+import { verifyPlatformService } from '../services/verifyplatform.service.js';
 
 export const verificationRoutes = Router();
 
@@ -362,8 +364,18 @@ const techhubDataVerifyCode = z.enum([
   'tin', 'tin_by_nin', 'tin_by_phone', 'tin_by_cac', 'tcc', 'business_tax',
   'cac_basic', 'cac_premium', 'cac_advance', 'scuml', 'voters_card', 'drivers_license',
   'passport', 'plate_number', 'plate_advance', 'vin_chassis', 'bank_account',
-  'bank_account_match', 'meter_address'
+  'bank_account_match', 'meter_address', 'bvn_bank_verify'
 ]);
+
+verificationRoutes.get('/data-verify/options', async (_req, res) => {
+  const providers = await getDataVerificationProviders();
+  const hasVerifyPlatform = Object.values(providers).includes('verifyplatform');
+  const lookupCatalog = hasVerifyPlatform && verifyPlatformService.isConfigured()
+    ? await verifyPlatformService.listLookupServices()
+    : null;
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.json({ status: true, data: { providers, lookup_catalog: lookupCatalog } });
+});
 
 verificationRoutes.post('/data-verify', async (req, res) => {
   const body = z.object({
