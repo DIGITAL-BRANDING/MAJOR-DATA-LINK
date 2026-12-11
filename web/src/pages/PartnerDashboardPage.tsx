@@ -117,7 +117,6 @@ type Transaction = {
   balance_before?: number;
   balance_after?: number;
   description: string;
-  provider?: string | null;
   provider_ref?: string | null;
   idempotency_key?: string;
   created_at: string;
@@ -151,7 +150,6 @@ type PartnerActivity = {
   title: string;
   status: string;
   reference: string | null;
-  provider: string | null;
   details: string | null;
   occurred_at: string;
 };
@@ -969,8 +967,7 @@ export default function PartnerDashboardPage() {
                     <DetailItem label="Status" value={selectedTransaction.status.toUpperCase()} />
                     <DetailItem label="Service" value={selectedTransaction.type.replaceAll('_', ' ')} />
                     <DetailItem label="Amount" value={`₦${selectedTransaction.amount.toLocaleString()}`} />
-                    <DetailItem label="Provider" value={selectedTransaction.provider ?? '—'} />
-                    <DetailItem label="Provider reference" value={selectedTransaction.provider_ref ?? '—'} />
+                    <DetailItem label="Ticket ID" value={selectedTransaction.provider_ref ?? '—'} />
                     <DetailItem label="Created" value={new Date(selectedTransaction.created_at).toLocaleString()} />
                   </div>
                   {selectedTransaction.completion && <section className="mt-5 rounded-xl border border-emerald-200 bg-emerald-50 p-4">
@@ -1203,7 +1200,6 @@ function ActivityCenter({
                   </div>
                   <p className="mt-1 text-xs text-slate-500">
                     <span className="uppercase tracking-wide">{item.event.replaceAll('_', ' ')}</span>
-                    {item.provider ? ` · ${item.provider}` : ''}
                     {item.reference ? ` · ${item.reference}` : ''}
                   </p>
                   {item.details && <p className="mt-1 break-all text-xs text-slate-600">{item.details}</p>}

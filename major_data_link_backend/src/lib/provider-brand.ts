@@ -17,6 +17,7 @@ const BRAND_PATTERN = [
   String.raw`france[\s_-]?verified(?:\.com|\.ng)?`,
   String.raw`abjik[\s_-]?tech`,
   String.raw`hubbu`,
+  String.raw`verify[\s_-]?platform`,
   String.raw`alrahuz(?:[\s_-]?data)?`,
   String.raw`bilal[\s_-]?sada[\s_-]?sub`,
   String.raw`monnify`

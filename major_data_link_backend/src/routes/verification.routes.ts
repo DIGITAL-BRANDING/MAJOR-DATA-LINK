@@ -373,11 +373,12 @@ const techhubDataVerifyCode = z.enum([
 verificationRoutes.get('/data-verify/options', async (_req, res) => {
   const providers = await getDataVerificationProviders();
   const hasVerifyPlatform = Object.values(providers).includes('verifyplatform');
+  const catalogRequired = Object.fromEntries(Object.entries(providers).map(([service, provider]) => [service, provider === 'verifyplatform']));
   const lookupCatalog = hasVerifyPlatform && verifyPlatformService.isConfigured()
     ? await verifyPlatformService.listLookupServices()
     : null;
   res.set('Cache-Control', 'private, max-age=3600');
-  res.json({ status: true, data: { providers, lookup_catalog: lookupCatalog } });
+  res.json({ status: true, data: { lookup_catalog_required: catalogRequired, lookup_catalog: lookupCatalog } });
 });
 
 verificationRoutes.post('/data-verify', async (req, res) => {

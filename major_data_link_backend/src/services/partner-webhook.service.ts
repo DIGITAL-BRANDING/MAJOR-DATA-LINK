@@ -6,6 +6,7 @@ import { koboToNaira } from '../lib/money.js';
 import { openPII, sealPII, type SealedPII } from '../lib/pii.js';
 import { prisma } from '../lib/prisma.js';
 import { ApiError } from '../middleware/error.js';
+import { scrubProviderBrandDeep } from '../lib/provider-brand.js';
 
 const MAX_ATTEMPTS = 8;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -103,7 +104,6 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
       type: tx.type.toLowerCase(),
       amount: koboToNaira(tx.amountKobo),
       balance_after: koboToNaira(tx.balanceAfterKobo),
-      provider: tx.provider ?? null,
       completion
     }
   };
@@ -288,7 +288,14 @@ async function deliverOne(id: string) {
   if (!claimed.count) return;
   const delivery = await prisma.partnerWebhookDelivery.findUniqueOrThrow({ where: { id }, include: { partner: { select: { webhookUrl: true, webhookSecretEncrypted: true } } } });
   const timestamp = Math.floor(Date.now() / 1000).toString();
-  const rawBody = JSON.stringify(delivery.payload);
+  // Strip verification-provider brands from old queued payloads as well as
+  // new events. The stored transaction still retains the internal provider.
+  const payload = scrubProviderBrandDeep(delivery.payload);
+  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
+    const data = (payload as Record<string, unknown>).data;
+    if (data && typeof data === 'object' && !Array.isArray(data)) delete (data as Record<string, unknown>).provider;
+  }
+  const rawBody = JSON.stringify(payload);
   let responseStatus: number | null = null;
   let errorMessage: string | null = null;
   try {

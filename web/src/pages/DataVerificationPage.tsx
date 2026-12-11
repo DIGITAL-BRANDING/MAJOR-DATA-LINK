@@ -39,7 +39,7 @@ export default function DataVerificationPage() {
   const product = PRODUCTS.find((item) => item.code === query.get('service')) ?? PRODUCTS[0];
   const [values, setValues] = useState<Record<string, string>>({});
   const [prices, setPrices] = useState<Record<string, Price>>({});
-  const [providers, setProviders] = useState<Record<string, string>>({});
+  const [catalogRequired, setCatalogRequired] = useState<Record<string, boolean>>({});
   const [lookupServices, setLookupServices] = useState<Record<string, LookupService>>({});
   const [showPin, setShowPin] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -56,9 +56,9 @@ export default function DataVerificationPage() {
     api.get<{ status: boolean; data: Price[] }>('/verification/prices')
       .then((response) => setPrices(Object.fromEntries((response.data ?? []).map((price) => [price.service, price]))))
       .catch(() => {});
-    api.get<{ status: boolean; data: { providers?: Record<string, string>; lookup_catalog?: { data?: { services?: LookupService[] } } | null } }>('/verification/data-verify/options')
+    api.get<{ status: boolean; data: { lookup_catalog_required?: Record<string, boolean>; lookup_catalog?: { data?: { services?: LookupService[] } } | null } }>('/verification/data-verify/options')
       .then((response) => {
-        setProviders(response.data?.providers ?? {});
+        setCatalogRequired(response.data?.lookup_catalog_required ?? {});
         const services = response.data?.lookup_catalog?.data?.services ?? [];
         setLookupServices(Object.fromEntries(services.map((item) => [item.service, item])));
       })
@@ -66,9 +66,8 @@ export default function DataVerificationPage() {
   }, []);
 
   const price = prices[product.priceKey];
-  const selectedProvider = providers[product.code];
   const liveService = lookupServices[product.code];
-  const upstreamUnavailable = selectedProvider === 'verifyplatform' && liveService?.available === false;
+  const upstreamUnavailable = catalogRequired[product.code] === true && liveService?.available === false;
   const valid = useMemo(() => product.fields.every((field) => (values[field.name] ?? '').trim()), [product, values]);
 
   function optionsFor(fieldName: string, fallback?: string[]) {
@@ -100,7 +99,7 @@ export default function DataVerificationPage() {
       <Link to="/dashboard" className="mb-5 inline-flex items-center gap-2 text-sm font-semibold text-slate-600"><ArrowLeft size={16}/>Dashboard</Link>
       <section className="rounded-2xl border border-parchment-line bg-white p-5 shadow-sm sm:p-8">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div><div className="mb-2 flex items-center gap-2 text-sky-700"><SearchCheck size={22}/><span className="text-xs font-bold uppercase tracking-wide">K-TECH verification</span></div><h1 className="font-display text-2xl font-bold text-ink">{product.label}</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">Enter the required information to run a secure lookup. Charges follow the selected provider’s rules. VerifyPlatform charges completed searches even when no record is found; qualifying provider failures are refunded.</p>{selectedProvider === 'verifyplatform' && <span className="mt-2 inline-flex rounded-full bg-sky-100 px-3 py-1 text-xs font-semibold text-sky-800">VerifyPlatform lookup</span>}</div>
+          <div><div className="mb-2 flex items-center gap-2 text-sky-700"><SearchCheck size={22}/><span className="text-xs font-bold uppercase tracking-wide">K-TECH verification</span></div><h1 className="font-display text-2xl font-bold text-ink">{product.label}</h1><p className="mt-2 max-w-2xl text-sm text-slate-600">Enter the required information to run a secure lookup. Completed searches may be charged even when no record is found; qualifying failures are refunded.</p></div>
           <div className="rounded-xl bg-sky-50 px-4 py-3 text-sm font-bold text-sky-900">{price ? `₦${price.unitPrice.toLocaleString()}` : 'Loading price…'}</div>
         </div>
         <form className="mt-7 grid gap-4 sm:grid-cols-2" onSubmit={(event) => { event.preventDefault(); setShowPin(true); }}>

@@ -1720,8 +1720,9 @@ export function purchaseBvnSlip(params: { userId: string; bvn: string; tier: Tec
     pii: { bvn: params.bvn },
     idempotencyKey: params.idempotencyKey,
     background: params.background,
-    // FranceVerified first, then the remaining providers after any unsuccessful response.
-    providerOrder: ['franceverified', 'techhub', 'abjiktech', 'hubbu'],
+    // Retail BVN requests always start at VerifyPlatform, then follow this order.
+    providerOverride: 'verifyplatform',
+    providerOrder: ['techhub', 'franceverified', 'abjiktech', 'hubbu'],
     fallbackOnPending: true,
     callByProvider: {
       techhub: () => techhubService.bvnSlip(params.bvn, params.tier),

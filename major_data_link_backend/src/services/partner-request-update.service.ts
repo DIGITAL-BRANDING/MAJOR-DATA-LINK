@@ -3,12 +3,13 @@ import { prisma } from '../lib/prisma.js';
 import { notifyPartnerSafely } from './notification.service.js';
 import { ApiError } from '../middleware/error.js';
 import { enqueuePartnerRequestUpdateWebhook, deliverDuePartnerWebhooks } from './partner-webhook.service.js';
+import { scrubProviderBrand } from '../lib/provider-brand.js';
 
 export async function createPartnerRequestUpdate(params: {
   transactionId: string;
   message: string;
 }) {
-  const message = params.message.trim();
+  const message = scrubProviderBrand(params.message.trim());
   if (message.length < 2 || message.length > 1_000) {
     throw new ApiError(422, 'Partner update must be between 2 and 1000 characters.', 'INVALID_PARTNER_UPDATE');
   }

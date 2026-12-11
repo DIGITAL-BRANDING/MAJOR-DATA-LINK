@@ -607,7 +607,7 @@ partnerPortalRoutes.get('/activity', requirePartnerSession, async (req, res) => 
 
   const [transactions, updates, deliveries, keys] = await Promise.all([
     query.kind === 'all' || query.kind === 'transaction'
-      ? prisma.partnerTransaction.findMany({ where: { partnerId, ...(createdAt ? { createdAt } : {}) }, orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, reference: true, type: true, status: true, provider: true, providerRef: true, description: true, createdAt: true, updatedAt: true } })
+      ? prisma.partnerTransaction.findMany({ where: { partnerId, ...(createdAt ? { createdAt } : {}) }, orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, reference: true, type: true, status: true, providerRef: true, description: true, createdAt: true, updatedAt: true } })
       : Promise.resolve([]),
     query.kind === 'all' || query.kind === 'request_update'
       ? prisma.partnerRequestUpdate.findMany({ where: { partnerId, ...(createdAt ? { createdAt } : {}) }, orderBy: { createdAt: 'desc' }, take: 100, select: { id: true, message: true, createdAt: true, transaction: { select: { reference: true } } } })
@@ -621,11 +621,11 @@ partnerPortalRoutes.get('/activity', requirePartnerSession, async (req, res) => 
   ]);
 
   const rows = [
-    ...transactions.map((row) => ({ id: row.id, kind: 'transaction', event: `transaction.${row.status.toLowerCase()}`, title: row.description, status: row.status.toLowerCase(), reference: row.reference, provider: partnerProviderLabel(row.provider), details: row.providerRef ?? null, occurred_at: row.updatedAt.toISOString() })),
-    ...updates.map((row) => ({ id: row.id, kind: 'request_update', event: 'request.update', title: 'Request update', status: 'info', reference: row.transaction.reference, provider: null, details: row.message, occurred_at: row.createdAt.toISOString() })),
-    ...deliveries.map((row) => ({ id: row.id, kind: 'webhook', event: row.event, title: 'Webhook delivery', status: row.status.toLowerCase(), reference: row.eventId, provider: null, details: row.lastError ?? (row.lastResponseStatus ? `HTTP ${row.lastResponseStatus}` : `${row.attemptCount} attempt(s)`), occurred_at: (row.deliveredAt ?? row.createdAt).toISOString() })),
-    ...keys.map((row) => ({ id: row.id, kind: 'api_key', event: row.revokedAt ? 'api_key.revoked' : 'api_key.created', title: row.revokedAt ? `API key revoked: ${row.name}` : `API key created: ${row.name}`, status: row.revokedAt ? 'revoked' : 'active', reference: row.keyPrefix, provider: null, details: row.lastUsedAt ? `Last used ${row.lastUsedAt.toISOString()}` : null, occurred_at: (row.revokedAt ?? row.createdAt).toISOString() }))
-  ].filter((row) => !search || [row.event, row.title, row.reference, row.provider, row.details].some((value) => value?.toLowerCase().includes(search))).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
+    ...transactions.map((row) => ({ id: row.id, kind: 'transaction', event: `transaction.${row.status.toLowerCase()}`, title: row.description, status: row.status.toLowerCase(), reference: row.reference, details: row.providerRef ?? null, occurred_at: row.updatedAt.toISOString() })),
+    ...updates.map((row) => ({ id: row.id, kind: 'request_update', event: 'request.update', title: 'Request update', status: 'info', reference: row.transaction.reference, details: row.message, occurred_at: row.createdAt.toISOString() })),
+    ...deliveries.map((row) => ({ id: row.id, kind: 'webhook', event: row.event, title: 'Webhook delivery', status: row.status.toLowerCase(), reference: row.eventId, details: row.lastError ?? (row.lastResponseStatus ? `HTTP ${row.lastResponseStatus}` : `${row.attemptCount} attempt(s)`), occurred_at: (row.deliveredAt ?? row.createdAt).toISOString() })),
+    ...keys.map((row) => ({ id: row.id, kind: 'api_key', event: row.revokedAt ? 'api_key.revoked' : 'api_key.created', title: row.revokedAt ? `API key revoked: ${row.name}` : `API key created: ${row.name}`, status: row.revokedAt ? 'revoked' : 'active', reference: row.keyPrefix, details: row.lastUsedAt ? `Last used ${row.lastUsedAt.toISOString()}` : null, occurred_at: (row.revokedAt ?? row.createdAt).toISOString() }))
+  ].filter((row) => !search || [row.event, row.title, row.reference, row.details].some((value) => value?.toLowerCase().includes(search))).sort((a, b) => b.occurred_at.localeCompare(a.occurred_at));
 
   const data = rows.slice(query.offset, query.offset + query.limit);
   res.json({ status: true, data, meta: { total: rows.length, limit: query.limit, offset: query.offset, has_more: query.offset + data.length < rows.length } });
@@ -661,21 +661,6 @@ function transactionWhere(partnerId: string, query: z.infer<typeof partnerTransa
   };
 }
 
-/**
- * Keep internal adapter/provider identifiers out of the partner-facing ledger.
- * The portal should show the product name that the partner integrated with,
- * while the raw provider remains available to admins in the internal ledger.
- */
-function partnerProviderLabel(provider: string | null): string | null {
-  if (!provider) return null;
-  const key = provider.toLowerCase().replace(/[\s_-]/g, '');
-  if (key === 'techhub') return 'K-Tech Solutions / Musa Verification V1';
-  if (key === 'abjiktech') return 'Verification V2';
-  if (key === 'franceverified') return 'Verification V3';
-  if (key === 'hubbu') return 'Verification V4';
-  return provider;
-}
-
 function transactionResponse(t: {
   id: string;
   reference: string;
@@ -685,7 +670,6 @@ function transactionResponse(t: {
   costKobo: bigint | null;
   balanceBeforeKobo: bigint;
   balanceAfterKobo: bigint;
-  provider: string | null;
   providerRef: string | null;
   idempotencyKey: string;
   description: string;
@@ -701,7 +685,6 @@ function transactionResponse(t: {
     cost: t.costKobo === null ? null : koboToNaira(t.costKobo),
     balance_before: koboToNaira(t.balanceBeforeKobo),
     balance_after: koboToNaira(t.balanceAfterKobo),
-    provider: partnerProviderLabel(t.provider),
     provider_ref: t.providerRef,
     idempotency_key: t.idempotencyKey,
     description: t.description,
@@ -727,12 +710,12 @@ partnerPortalRoutes.get('/transactions.csv', requirePartnerSession, async (req, 
     where: transactionWhere(req.partner!.id, query),
     orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     take: query.limit,
-    select: { reference: true, type: true, status: true, amountKobo: true, balanceBeforeKobo: true, balanceAfterKobo: true, provider: true, providerRef: true, description: true, createdAt: true }
+    select: { reference: true, type: true, status: true, amountKobo: true, balanceBeforeKobo: true, balanceAfterKobo: true, providerRef: true, description: true, createdAt: true }
   });
   const csvCell = (value: string | number | null) => `"${String(value ?? '').replaceAll('"', '""')}"`;
   const lines = [
-    ['Reference', 'Type', 'Status', 'Amount (NGN)', 'Balance Before (NGN)', 'Balance After (NGN)', 'Provider', 'Provider Reference', 'Description', 'Created At'].map(csvCell).join(','),
-    ...transactions.map((t) => [t.reference, t.type, t.status, koboToNaira(t.amountKobo), koboToNaira(t.balanceBeforeKobo), koboToNaira(t.balanceAfterKobo), partnerProviderLabel(t.provider), t.providerRef, t.description, t.createdAt.toISOString()].map(csvCell).join(','))
+    ['Reference', 'Type', 'Status', 'Amount (NGN)', 'Balance Before (NGN)', 'Balance After (NGN)', 'Provider Reference', 'Description', 'Created At'].map(csvCell).join(','),
+    ...transactions.map((t) => [t.reference, t.type, t.status, koboToNaira(t.amountKobo), koboToNaira(t.balanceBeforeKobo), koboToNaira(t.balanceAfterKobo), t.providerRef, t.description, t.createdAt.toISOString()].map(csvCell).join(','))
   ];
   res.type('text/csv').set('Content-Disposition', `attachment; filename="partner-transactions-${new Date().toISOString().slice(0, 10)}.csv"`).send(lines.join('\n'));
 });

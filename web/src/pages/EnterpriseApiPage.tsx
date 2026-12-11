@@ -55,8 +55,7 @@ export default function EnterpriseApiPage() {
   "status": true,
   "reference": "MDL-8821",
   "data": {
-    "result": "verified",
-    "provider": "Musa Verification V1"
+    "result": "verified"
   }
 }`}</code></pre>
             <div className="mt-5 grid grid-cols-3 gap-2 text-center text-xs"><div className="rounded-xl bg-white/5 p-3"><b className="block text-lg text-white">99.9%</b><span className="text-slate-400">uptime target</span></div><div className="rounded-xl bg-white/5 p-3"><b className="block text-lg text-white">60/min</b><span className="text-slate-400">standard rate</span></div><div className="rounded-xl bg-white/5 p-3"><b className="block text-lg text-white">24/7</b><span className="text-slate-400">delivery events</span></div></div>
