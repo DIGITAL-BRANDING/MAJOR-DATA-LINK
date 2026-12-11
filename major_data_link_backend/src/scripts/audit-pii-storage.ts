@@ -23,6 +23,7 @@ type FieldStats = { occurrences: number; bytes: number };
 
 const RETENTION_SCENARIOS_DAYS = [2, 7, 30, 90] as const;
 const MAX_FIELD_PATHS = 60;
+const BATCH_SIZE = 10;
 
 function record(value: unknown): Metadata | null {
   return value && typeof value === 'object' && !Array.isArray(value) ? value as Metadata : null;
@@ -72,21 +73,30 @@ function collectLeafSizes(value: unknown, path: string, output: Map<string, numb
   output.set(path || '(root)', (output.get(path || '(root)') ?? 0) + bytes);
 }
 
-async function readRows() {
-  const [retail, partner] = await Promise.all([
-    prisma.transaction.findMany({ select: { status: true, createdAt: true, type: true, metadata: true } }),
-    prisma.partnerTransaction.findMany({ select: { status: true, createdAt: true, type: true, metadata: true } })
-  ]);
-
-  return [
-    { table: 'Transaction', rows: retail as Row[] },
-    { table: 'PartnerTransaction', rows: partner as Row[] }
-  ];
-}
-
 async function main() {
   await prisma.$connect();
-  const tables = await readRows();
+  const tables = [
+    {
+      name: 'Transaction',
+      total: await prisma.transaction.count(),
+      readBatch: (skip: number) => prisma.transaction.findMany({
+        skip,
+        take: BATCH_SIZE,
+        orderBy: { id: 'asc' },
+        select: { status: true, createdAt: true, type: true, metadata: true }
+      })
+    },
+    {
+      name: 'PartnerTransaction',
+      total: await prisma.partnerTransaction.count(),
+      readBatch: (skip: number) => prisma.partnerTransaction.findMany({
+        skip,
+        take: BATCH_SIZE,
+        orderBy: { id: 'asc' },
+        select: { status: true, createdAt: true, type: true, metadata: true }
+      })
+    }
+  ];
   const serviceStats = new Map<string, ServiceStats>();
   const fieldStats = new Map<string, FieldStats>();
   const now = Date.now();
@@ -96,9 +106,13 @@ async function main() {
   let unsealedOrMissing = 0;
   let decryptFailures = 0;
 
-  for (const { table, rows } of tables) {
-    for (const row of rows) {
-      scanned += 1;
+  for (const tableSource of tables) {
+    console.log(`[audit:pii-storage] Reading ${tableSource.name}: ${tableSource.total} rows in batches of ${BATCH_SIZE}...`);
+    for (let offset = 0; offset < tableSource.total; offset += BATCH_SIZE) {
+      const batch = await tableSource.readBatch(offset) as Row[];
+      for (const row of batch) {
+        scanned += 1;
+        const table = tableSource.name;
       const metadata = record(row.metadata);
       const sealed = metadata?.pii;
       if (!sealed) {
@@ -161,6 +175,8 @@ async function main() {
         fieldStats.set(key, field);
       }
       serviceStats.set(groupKey, stats);
+      }
+      console.log(`[audit:pii-storage] ${tableSource.name}: ${Math.min(offset + batch.length, tableSource.total)}/${tableSource.total} rows scanned`);
     }
   }
 
