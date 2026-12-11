@@ -352,6 +352,10 @@ Kowane verification request yana buƙatar `Idempotency-Key`. Response na iya
 ƙunsar `user_data`, `pdf_base64`, ko `pdf_url`; waɗannan bayanai ne masu
 matuƙar sirri. Partner ya adana su ne kawai idan yana da doka/consent, kada ya
 rubuta su a application logs, kuma ya mayar da response da `Cache-Control: no-store`.
+K-Tech yana riƙe verification slip (`pdf_base64`/`pdf_url`) na awanni 48 kacal
+daga lokacin da aka kammala request. Bayan lokacin ya wuce, status, reference,
+balance da transaction history suna nan, amma slip ɗin ba zai sake fitowa a
+status poll ko idempotent replay ba.
 
 ### 5b. Async NIN services
 

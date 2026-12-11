@@ -8,6 +8,7 @@ import { assertSafeWebhookUrl } from '../services/partner-webhook.service.js';
 import { ApiError } from '../middleware/error.js';
 import { refundWallet } from '../services/wallet.service.js';
 import { publicVerificationMessage } from '../lib/public-verification-message.js';
+import { isNinBvnVerificationSlipService, isVerificationSlipExpired, verificationSlipExpiry } from '../lib/verification-slip.js';
 
 export const transactionRoutes = Router();
 
@@ -67,14 +68,19 @@ function identitySlipSummary(metadata: unknown, updatedAt: Date): IdentitySlipSu
   const tier = firstString(record, ['tier']);
   const service = firstString(record, ['service']);
   const providerExpiry = firstString(userData, ['expires_at', 'expiry_date', 'expiry', 'expiration_date', 'valid_until']);
+  const slipExpiry = verificationSlipExpiry(record, updatedAt);
+  const providerExpiryDate = providerExpiry ? new Date(providerExpiry) : null;
+  const effectiveExpiry = providerExpiryDate && Number.isFinite(providerExpiryDate.getTime()) && providerExpiryDate < slipExpiry
+    ? providerExpiryDate
+    : slipExpiry;
   return {
     holder_name: fullName ?? ([firstName, lastName].filter(Boolean).join(' ') || undefined),
     identifier: firstString(userData, ['nin', 'nin_number', 'nin_no', 'bvn', 'bvn_number', 'bvn_no', 'tracking_id'])
       ?? firstString(pii, ['nin', 'nin_number', 'bvn', 'bvn_number', 'tracking_id']),
     slip_type: tier ? `${tier.toUpperCase()} SLIP` : service?.replace(/_/g, ' '),
-    // Verification slips are reprintable for seven days. A provider-supplied
-    // expiry wins if one is present; old records get the same seven-day rule.
-    expires_at: providerExpiry ?? new Date(updatedAt.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString()
+    // App policy is 48 hours; an upstream expiry can shorten this window but
+    // cannot extend it.
+    expires_at: effectiveExpiry.toISOString()
   };
 }
 
@@ -84,9 +90,10 @@ function identitySlipSummary(metadata: unknown, updatedAt: Date): IdentitySlipSu
  * to the list page and lets the document route below stream the actual bytes
  * after the owner has authenticated again.
  */
-function storedServiceDocument(metadata: unknown): StoredServiceDocument | null {
+function storedServiceDocument(metadata: unknown, updatedAt?: Date): StoredServiceDocument | null {
   if (typeof metadata !== 'object' || metadata === null) return null;
   const record = metadata as Record<string, unknown>;
+  if (updatedAt && isNinBvnVerificationSlipService(record.service) && isVerificationSlipExpired(record, updatedAt)) return null;
   const pii = openPII<Record<string, unknown>>(record.pii);
   const userData = pii?.user_data as Record<string, unknown> | undefined;
   const base64Candidates: Array<{ value: unknown; label: string }> = [
@@ -128,9 +135,9 @@ function storedServiceDocument(metadata: unknown): StoredServiceDocument | null 
  * this boundary also protects the list endpoint from an unexpected record
  * shape while preserving the rest of the owner's history.
  */
-function hasStoredServiceDocument(metadata: unknown): boolean {
+function hasStoredServiceDocument(metadata: unknown, updatedAt?: Date): boolean {
   try {
-    return Boolean(storedServiceDocument(metadata));
+    return Boolean(storedServiceDocument(metadata, updatedAt));
   } catch {
     return false;
   }
@@ -217,7 +224,7 @@ transactionRoutes.get('/', async (req, res) => {
         description: tx.description,
         created_at: tx.createdAt.toISOString(),
         ...(failureReason ? { failure_reason: failureReason } : {}),
-        document_available: hasStoredServiceDocument(tx.metadata),
+        document_available: hasStoredServiceDocument(tx.metadata, tx.updatedAt),
         ...walletTransferSummary(tx.metadata)
       };
     })
@@ -230,9 +237,9 @@ transactionRoutes.get('/', async (req, res) => {
 transactionRoutes.get('/:id/service-document', async (req, res) => {
   const tx = await prisma.transaction.findFirstOrThrow({
     where: { id: req.params.id, userId: req.user!.id },
-    select: { reference: true, metadata: true }
+    select: { reference: true, metadata: true, updatedAt: true }
   });
-  const document = storedServiceDocument(tx.metadata);
+  const document = storedServiceDocument(tx.metadata, tx.updatedAt);
   const pdf = !document
     ? null
     : 'base64' in document
@@ -379,7 +386,7 @@ transactionRoutes.get('/services', async (req, res) => {
       });
       for (const tx of withMetadata) {
         enrichmentById.set(tx.id, {
-          document_available: hasStoredServiceDocument(tx.metadata),
+          document_available: hasStoredServiceDocument(tx.metadata, tx.updatedAt),
           summary:
             tx.type === 'NIN_VERIFICATION' || tx.type === 'BVN_VERIFICATION'
               ? safeIdentitySlipSummary(tx.metadata, tx.updatedAt)

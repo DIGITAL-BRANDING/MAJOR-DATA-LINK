@@ -3,6 +3,12 @@ import { nanoid } from 'nanoid';
 import { koboToNaira, nairaToKobo } from '../lib/money.js';
 import { env } from '../config/env.js';
 import { mergeSealedPII, openPII, sealPII } from '../lib/pii.js';
+import {
+  compactVerificationSlipPii,
+  compactVerificationUserData,
+  isVerificationSlipExpired,
+  VERIFICATION_SLIP_RETENTION_MS
+} from '../lib/verification-slip.js';
 import { prisma } from '../lib/prisma.js';
 import { publicVerificationMessage } from '../lib/public-verification-message.js';
 import { ApiError } from '../middleware/error.js';
@@ -830,14 +836,15 @@ async function purchaseSlip(params: {
   if (debit.reused && debit.transaction.status !== TransactionStatus.PENDING) {
     const metadata = debit.transaction.metadata as Record<string, unknown> | null;
     const pii = openPII<{ user_data?: Record<string, unknown>; pdf_base64?: string; pdf_url?: string }>(metadata?.pii);
+    const slipExpired = isVerificationSlipExpired(metadata, debit.transaction.updatedAt);
     return {
       status: debit.transaction.status === TransactionStatus.SUCCESS,
       message: 'Transaction already processed',
       reference: debit.reference,
       transactionId: debit.transaction.id,
-      userData: pii?.user_data,
-      pdfBase64: pii?.pdf_base64,
-      pdfUrl: pii?.pdf_url,
+      userData: compactVerificationUserData(pii?.user_data),
+      pdfBase64: slipExpired ? undefined : pii?.pdf_base64,
+      pdfUrl: slipExpired ? undefined : pii?.pdf_url,
       balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo)
     };
   }
@@ -952,15 +959,21 @@ async function purchaseSlip(params: {
       // Not necessarily a bug on our side - some providers (FranceVerified's
       // by-phone lookup especially) genuinely return fewer fields than
       // their own docs sample for a given number, e.g. for privacy reasons
-      // on a reverse phone->identity lookup. Logged so a support ticket
-      // like "I paid for a slip and it came back nearly blank" can be
-      // checked against what the provider actually sent, via `raw` below,
-      // instead of guessing.
+      // on a reverse phone->identity lookup. Log the count without retaining
+      // the raw identity response or its duplicate PDF.
       console.warn(
-        `[verification] ${params.service} slip rendered with only ${recognisedFieldCount} recognised field(s) - provider may have returned less data than expected. See this transaction's stored raw provider response.`
+        `[verification] ${params.service} slip rendered with only ${recognisedFieldCount} recognised field(s) - provider may have returned less data than expected; raw provider payload is not retained with successful slips.`
       );
     }
     const existingMetadata = debit.transaction.metadata as Record<string, unknown> | null;
+    const storedUserData = compactVerificationUserData(result.userData);
+    const compactedPii = compactVerificationSlipPii(existingMetadata?.pii, {
+      ...params.pii,
+      user_data: storedUserData,
+      pdf_base64: result.pdfBase64,
+      pdf_url: result.pdfUrl
+    });
+    const slipExpiresAt = new Date(Date.now() + VERIFICATION_SLIP_RETENTION_MS);
     // Commit the paid provider result before attempting notification work.
     // If notification queueing fails, rolling this update back leaves the
     // wallet debited and the provider successful while the user only sees
@@ -970,13 +983,9 @@ async function purchaseSlip(params: {
       ...params.operational,
       unit_price: price.unitPrice,
       ...(params.background ? { slip_processing: 'completed' } : {}),
-      pii: mergeSealedPII(existingMetadata?.pii, {
-        ...params.pii,
-        user_data: result.userData,
-        pdf_base64: result.pdfBase64,
-        pdf_url: result.pdfUrl,
-        provider_raw_response: result.raw
-      })
+      verification_pii_compacted: true,
+      verification_slip_expires_at: slipExpiresAt.toISOString(),
+      pii: compactedPii.sealed
     } as Prisma.InputJsonValue;
     let resultSaved = false;
     let saveError: unknown;
@@ -1046,7 +1055,7 @@ async function purchaseSlip(params: {
       message: result.message,
       reference: debit.reference,
       transactionId: debit.transaction.id,
-      userData: result.userData,
+      userData: storedUserData,
       pdfBase64: result.pdfBase64,
       pdfUrl: result.pdfUrl,
       balanceAfter: debit.balanceAfter
@@ -1174,12 +1183,13 @@ export async function getSlipStatus(params: { userId: string; reference: string 
   }
   if (transaction.status === TransactionStatus.SUCCESS) {
     const pii = openPII<{ user_data?: Record<string, unknown>; pdf_base64?: string; pdfBase64?: string; pdf_url?: string; pdfUrl?: string }>(metadata?.pii);
+    const slipExpired = isVerificationSlipExpired(metadata, transaction.updatedAt);
     return {
       state: 'success',
       reference: transaction.reference,
       transactionId: transaction.id,
-      userData: pii?.user_data,
-      documentAvailable: hasDownloadableSlipDocument(pii)
+      userData: compactVerificationUserData(pii?.user_data),
+      documentAvailable: !slipExpired && hasDownloadableSlipDocument(pii)
     };
   }
   const fulfillment = metadata?.fulfillment && typeof metadata.fulfillment === 'object'

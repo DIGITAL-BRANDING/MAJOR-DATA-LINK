@@ -5,6 +5,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { GEO_POLITICAL_ZONES, submitBvnLicense, listBvnLicensePriceForCustomers } from '../services/bvn-license-onboarding.service.js';
 import { pinField, requirePinConfirmation } from '../lib/require-pin.js';
 import { prisma } from '../lib/prisma.js';
+import { isNinBvnVerificationSlipService, isVerificationSlipExpired } from '../lib/verification-slip.js';
 import { refundWallet } from '../services/wallet.service.js';
 import {
   checkBvnRetrievalStatus,
@@ -288,7 +289,8 @@ verificationRoutes.get('/history', async (req, res) => {
       const pii = decryptTransactionPII(metadata);
       // Provider responses may store the downloadable slip beside or inside
       // user_data. Use the same check as the result/status endpoints.
-      const documentAvailable = hasDownloadableSlipDocument(pii);
+      const isExpiredSlip = isNinBvnVerificationSlipService(metadata?.service) && isVerificationSlipExpired(metadata, transaction.updatedAt);
+      const documentAvailable = !isExpiredSlip && hasDownloadableSlipDocument(pii);
       return {
         transaction_id: transaction.id,
         reference: transaction.reference,

@@ -2,6 +2,12 @@ import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
 import { koboToNaira, nairaToKobo } from '../lib/money.js';
 import { env } from '../config/env.js';
 import { mergeSealedPII, openPII, sealPII } from '../lib/pii.js';
+import {
+  compactVerificationSlipPii,
+  compactVerificationUserData,
+  isVerificationSlipExpired,
+  VERIFICATION_SLIP_RETENTION_MS
+} from '../lib/verification-slip.js';
 import { getVerificationPrice, type IpeClearanceType, type VerificationServiceKey, type VerificationProvider } from './verification.service.js';
 import { techhubService, type TechhubBvnTier, type TechhubSlipResult, type TechhubSlipTier } from './techhub.service.js';
 import { franceverifiedSlipAdapter } from './franceverified-slip-adapter.service.js';
@@ -454,8 +460,10 @@ export async function purchasePartnerSlip(params: {
   if (debit.reused && debit.transaction.status !== TransactionStatus.PENDING) {
     const metadata = debit.transaction.metadata as Record<string, unknown> | null;
     const pii = openPII<{ user_data?: Record<string, unknown>; pdf_base64?: string; pdf_url?: string }>(metadata?.pii);
+    const slipExpired = isVerificationSlipExpired(metadata, debit.transaction.updatedAt);
     return { status: debit.transaction.status === TransactionStatus.SUCCESS, message: 'Transaction already processed', reference: debit.transaction.reference,
-      balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo), userData: pii?.user_data, pdfBase64: pii?.pdf_base64, pdfUrl: pii?.pdf_url };
+      balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo), userData: compactVerificationUserData(pii?.user_data),
+      pdfBase64: slipExpired ? undefined : pii?.pdf_base64, pdfUrl: slipExpired ? undefined : pii?.pdf_url };
   }
   if (params.background) {
     await prisma.partnerTransaction.update({ where: { id: debit.transaction.id }, data: { provider: primaryProvider } });
@@ -494,8 +502,13 @@ export async function purchasePartnerSlip(params: {
     return { status: false, message: provider.message, reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
   }
   // Record the provider that ACTUALLY fulfilled this request, not a hardcoded 'techhub'.
+  const storedUserData = compactVerificationUserData(provider.userData);
+  const compactedPii = compactVerificationSlipPii((debit.transaction.metadata as Record<string, unknown> | null)?.pii, {
+    ...params.pii, user_data: storedUserData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl
+  });
+  const slipExpiresAt = new Date(Date.now() + VERIFICATION_SLIP_RETENTION_MS);
   const completionMetadata = { service: params.service, unit_price: koboToNaira(debit.transaction.amountKobo),
-    pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, { ...params.pii, user_data: provider.userData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl, provider_raw_response: provider.raw }) };
+    verification_pii_compacted: true, verification_slip_expires_at: slipExpiresAt.toISOString(), pii: compactedPii.sealed };
   const transaction = await completePartnerPurchase(
     debit.transaction.id,
     actualProvider,
@@ -505,7 +518,7 @@ export async function purchasePartnerSlip(params: {
     completionMetadata
   );
   console.info('[partner-verification] synchronous lookup saved', JSON.stringify({ reference: transaction.reference, provider: actualProvider, status: transaction.status.toLowerCase() }));
-  return { status: true, message: provider.message, reference: transaction.reference, balanceAfter: koboToNaira(transaction.balanceAfterKobo), userData: provider.userData, pdfBase64: provider.pdfBase64, pdfUrl: provider.pdfUrl };
+  return { status: true, message: provider.message, reference: transaction.reference, balanceAfter: koboToNaira(transaction.balanceAfterKobo), userData: storedUserData, pdfBase64: provider.pdfBase64, pdfUrl: provider.pdfUrl };
 }
 
 async function settlePartnerSlip(input: {
@@ -544,10 +557,14 @@ async function settlePartnerSlip(input: {
       } as Prisma.InputJsonValue } });
       return;
     }
+    const storedUserData = compactVerificationUserData(provider.userData);
+    const compactedPii = compactVerificationSlipPii((debit.transaction.metadata as Record<string, unknown> | null)?.pii, {
+      ...params.pii, user_data: storedUserData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl
+    });
+    const slipExpiresAt = new Date(Date.now() + VERIFICATION_SLIP_RETENTION_MS);
     const metadata = { service: params.service, unit_price: koboToNaira(debit.transaction.amountKobo),
-      slip_processing: 'completed', pii: mergeSealedPII((debit.transaction.metadata as Record<string, unknown> | null)?.pii, {
-        ...params.pii, user_data: provider.userData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl, provider_raw_response: provider.raw
-      }) };
+      slip_processing: 'completed', verification_pii_compacted: true,
+      verification_slip_expires_at: slipExpiresAt.toISOString(), pii: compactedPii.sealed };
     await completePartnerPurchase(debit.transaction.id, actualProvider, provider.providerRef,
       slipProviderCost(actualProvider, providerCost(actualProvider)), undefined, metadata);
   } catch (error) {
@@ -577,7 +594,12 @@ export async function getPartnerSlipStatus(params: { partnerId: string; referenc
     return { state: 'processing' as const };
   }
   const pii = openPII<{ user_data?: Record<string, unknown>; pdf_base64?: string; pdf_url?: string }>(metadata?.pii);
-  if (transaction.status === TransactionStatus.SUCCESS) return { state: 'success' as const, reference: transaction.reference, balanceAfter: koboToNaira(transaction.balanceAfterKobo), userData: pii?.user_data, pdfBase64: pii?.pdf_base64, pdfUrl: pii?.pdf_url };
+  if (transaction.status === TransactionStatus.SUCCESS) {
+    const slipExpired = isVerificationSlipExpired(metadata, transaction.updatedAt);
+    return { state: 'success' as const, reference: transaction.reference, balanceAfter: koboToNaira(transaction.balanceAfterKobo),
+      userData: compactVerificationUserData(pii?.user_data), pdfBase64: slipExpired ? undefined : pii?.pdf_base64,
+      pdfUrl: slipExpired ? undefined : pii?.pdf_url };
+  }
   return { state: 'failed' as const, message: typeof metadata?.failure_reason === 'string' ? metadata.failure_reason : 'The verification could not be completed; payment has been refunded.' };
 }
 
