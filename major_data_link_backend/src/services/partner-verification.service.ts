@@ -16,6 +16,7 @@ import { flagPartnerPendingReconciliation } from './partner-reconciliation.servi
 import { prisma } from '../lib/prisma.js';
 import { ApiError } from '../middleware/error.js';
 import { isProviderEnabled } from './provider-settings.service.js';
+import { createPartnerRequestUpdate } from './partner-request-update.service.js';
 
 type PartnerSlipResult = {
   status: boolean | 'pending'; message: string; reference: string; balanceAfter: number;
@@ -41,14 +42,28 @@ const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
 
 /**
  * The default order partner lookups try providers, moving on after a failure:
- * 1 Techhub, 2 AbjikTech, 3 Hubbu, 4 FranceVerified. BVN slips explicitly start
- * with FranceVerified. The version a partner sends
+ * 1 Techhub, 2 VerifyPlatform, 3 AbjikTech, 4 Hubbu, 5 FranceVerified. BVN slips
+ * use their own order and explicitly start with VerifyPlatform. The version a partner sends
  * (v1-v4) only selects the PRICE; it no longer changes who is asked first. If an
  * admin points a managed service at a different provider, that one goes first and
  * the rest follow in this order (the executor drops the primary and any provider
  * that is not configured). Change the order here and every partner lookup follows.
  */
 export const PARTNER_LOOKUP_ORDER = ['techhub', 'verifyplatform', 'abjiktech', 'hubbu', 'franceverified'] as const;
+export const PARTNER_BVN_LOOKUP_ORDER = ['verifyplatform', 'techhub', 'abjiktech', 'hubbu', 'franceverified'] as const;
+
+function providerProgressMessage(response: Record<string, unknown> | null) {
+  if (!response) return null;
+  const layers = [response, response.data, response.result, response.response]
+    .filter((value): value is Record<string, unknown> => Boolean(value && typeof value === 'object' && !Array.isArray(value)));
+  for (const key of ['message', 'note', 'description', 'status_message', 'response_description', 'update']) {
+    const value = layers.map((layer) => layer[key]).find((candidate) => typeof candidate === 'string' && candidate.trim().length >= 2);
+    if (typeof value === 'string' && value.trim().length >= 2) return value.trim().slice(0, 1_000);
+  }
+  const status = layers.map((layer) => layer.status ?? layer.state ?? layer.outcome)
+    .find((candidate) => typeof candidate === 'string' && candidate.trim());
+  return typeof status === 'string' && status.trim() ? `Provider status: ${status.trim()}` : null;
+}
 
 async function callPartnerSlipProvider(service: string, provider: VerificationProvider, reference: string, call: () => Promise<TechhubSlipResult>): Promise<TechhubSlipResult> {
   const startedAt = Date.now();
@@ -230,6 +245,18 @@ async function checkPartnerAsync(params: {
     const providerTicketId = transaction.providerRef && transaction.provider !== 'manual' ? transaction.providerRef : params.ticketId;
     const result = await call(providerTicketId);
     if (result.status === 'pending') {
+      const providerMessage = providerProgressMessage(result.response ?? (result.raw && typeof result.raw === 'object' && !Array.isArray(result.raw) ? result.raw as Record<string, unknown> : null));
+      if (providerMessage && metadata.provider_partner_update !== providerMessage) {
+        try {
+          await createPartnerRequestUpdate({ transactionId: transaction.id, message: providerMessage });
+          await prisma.partnerTransaction.update({
+            where: { id: transaction.id },
+            data: { metadata: { ...checkedMetadata, provider_partner_update: providerMessage } as Prisma.InputJsonValue }
+          });
+        } catch (error) {
+          console.error('[partner-verification] could not forward provider progress update to partner', transaction.reference, error);
+        }
+      }
       return { reference: transaction.reference, ticketId: result.ticketId, status: 'pending', response: null };
     }
     const nextMetadata = { ...checkedMetadata, pii: mergeSealedPII(metadata.pii, { response: result.response, check_raw: result.raw }) } as Prisma.InputJsonValue;
@@ -680,7 +707,8 @@ export const partnerVerification = {
   bvnSlip: (partnerId: string, bvn: string, tier: TechhubBvnTier, idempotencyKey: string, background = false) => purchasePartnerSlip({
     partnerId, service: ({ premium: 'BVN_SLIP_PREMIUM', standard: 'BVN_SLIP_STANDARD' } as const)[tier], type: TransactionType.BVN_VERIFICATION,
     description: `BVN slip (${tier})`, operational: { tier }, pii: { bvn }, idempotencyKey, background,
-    fallbackProviders: ['techhub', 'abjiktech', 'hubbu', 'verifyplatform'], fallbackOnPending: true,
+    providerOverride: 'verifyplatform',
+    fallbackProviders: PARTNER_BVN_LOOKUP_ORDER, fallbackOnPending: true,
     callByProvider: { techhub: () => techhubService.bvnSlip(bvn, tier), abjiktech: () => abjikTechService.bvnSlip(bvn, tier), hubbu: () => hubbuService.verifyBvn(bvn, tier), franceverified: () => franceverifiedSlipAdapter.bvnSlip(bvn, tier), verifyplatform: () => verifyPlatformService.bvnSlip(bvn, tier) }
   }),
   submitNinValidation: (partnerId: string, nin: string, validationType: string | undefined, idempotencyKey: string) => {

@@ -47,7 +47,7 @@ beforeEach(() => {
 
 describe('partner lookup provider order: Techhub, AbjikTech, Hubbu, FranceVerified', () => {
   it('is declared once, in that order', () => {
-    expect([...PARTNER_LOOKUP_ORDER]).toEqual(['techhub', 'abjiktech', 'hubbu', 'franceverified']);
+    expect([...PARTNER_LOOKUP_ORDER]).toEqual(['techhub', 'verifyplatform', 'abjiktech', 'hubbu', 'franceverified']);
   });
 
   for (const [name, run] of [
