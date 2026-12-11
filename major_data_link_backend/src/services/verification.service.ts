@@ -1136,6 +1136,22 @@ export type SlipStatusResult =
   | { state: 'success'; reference: string; transactionId: string; userData?: Record<string, unknown>; documentAvailable: boolean }
   | { state: 'failed'; message: string };
 
+/** True only when the authenticated service-document route has PDF bytes or
+ * a supported remote PDF URL to serve. Provider responses may put the slip
+ * inside user_data instead of beside it. */
+export function hasDownloadableSlipDocument(value: unknown): boolean {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const pii = value as Record<string, unknown>;
+  const userData = pii.user_data && typeof pii.user_data === 'object' && !Array.isArray(pii.user_data)
+    ? pii.user_data as Record<string, unknown>
+    : {};
+  const candidates = [
+    pii.pdf_base64, pii.pdfBase64, pii.pdf_url, pii.pdfUrl,
+    userData.pdf_base64, userData.pdfBase64, userData.pdf_url, userData.pdfUrl, userData.slip_url
+  ];
+  return candidates.some((candidate) => typeof candidate === 'string' && candidate.trim().length > 0);
+}
+
 export async function getSlipStatus(params: { userId: string; reference: string }): Promise<SlipStatusResult> {
   const transaction = await prisma.transaction.findFirst({
     where: {
@@ -1157,13 +1173,13 @@ export async function getSlipStatus(params: { userId: string; reference: string 
     return { state: 'processing' };
   }
   if (transaction.status === TransactionStatus.SUCCESS) {
-    const pii = openPII<{ user_data?: Record<string, unknown>; pdf_base64?: string; pdf_url?: string; hubbu_download_token?: string }>(metadata?.pii);
+    const pii = openPII<{ user_data?: Record<string, unknown>; pdf_base64?: string; pdfBase64?: string; pdf_url?: string; pdfUrl?: string }>(metadata?.pii);
     return {
       state: 'success',
       reference: transaction.reference,
       transactionId: transaction.id,
       userData: pii?.user_data,
-      documentAvailable: Boolean(pii?.pdf_base64 || pii?.pdf_url || pii?.hubbu_download_token)
+      documentAvailable: hasDownloadableSlipDocument(pii)
     };
   }
   const fulfillment = metadata?.fulfillment && typeof metadata.fulfillment === 'object'

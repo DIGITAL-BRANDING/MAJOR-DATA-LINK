@@ -956,6 +956,7 @@ export default function VerificationPage({ mode, initialService }: { mode: Mode;
             {slipResult && (
               <SlipResultView
                 result={slipResult}
+                documentAvailable={slipResult.document_available || history.some((entry) => entry.transaction_id === slipResult.transaction_id && entry.document_available)}
                 message={message}
                 mode={mode}
                 onDone={() => {
@@ -1121,7 +1122,7 @@ function VerificationHistoryView({
   );
 }
 
-function SlipResultView({ result, message, mode, onDone }: { result: SlipResult; message: string; mode: Mode; onDone: () => void }) {
+function SlipResultView({ result, documentAvailable, message, mode, onDone }: { result: SlipResult; documentAvailable: boolean; message: string; mode: Mode; onDone: () => void }) {
   const fields = extractIdentityFields(result.user_data, mode === 'nin' ? 'NIN' : 'BVN');
   const personalName = [fields.firstName, fields.middleName, fields.lastName].filter(Boolean).join(' ');
   const idLabel = mode === 'nin' ? 'NIN Number' : 'BVN Number';
@@ -1156,7 +1157,7 @@ function SlipResultView({ result, message, mode, onDone }: { result: SlipResult;
         </section>
       )}
 
-      {result.document_available && result.transaction_id && (
+      {documentAvailable && result.transaction_id && (
         <button
           type="button"
           onClick={() => void downloadServiceDocument(result.transaction_id, result.reference || 'slip')}
@@ -1166,9 +1167,9 @@ function SlipResultView({ result, message, mode, onDone }: { result: SlipResult;
         </button>
       )}
 
-      {!result.document_available && (
+      {!documentAvailable && (
         <p className="mt-4 rounded-xl border border-gold-500/30 bg-gold-500/10 p-3 font-body text-sm text-ink-600">
-          The provider confirmed this request, but did not return a downloadable PDF. Keep the reference above and contact support; do not submit or pay for the request again.
+          Your verification is complete. If the PDF is not available here, check Recent requests below to retrieve it. If it is missing there too, contact support with this reference. Do not submit this request again.
         </p>
       )}
 

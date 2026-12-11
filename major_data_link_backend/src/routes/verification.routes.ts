@@ -15,6 +15,7 @@ import {
   decryptTransactionPII,
   getDataVerificationProviders,
   getSlipStatus,
+  hasDownloadableSlipDocument,
   listVerificationPrices,
   purchaseBvnSlip,
   purchaseNinByDemographic,
@@ -132,7 +133,7 @@ function slipResponse(result: Awaited<ReturnType<typeof purchaseNinByNin>>) {
       reference: result.reference,
       transaction_id: result.transactionId,
       user_data: safeSlipPreview(result.userData),
-      document_available: Boolean(result.pdfBase64 || result.pdfUrl),
+      document_available: hasDownloadableSlipDocument({ pdf_base64: result.pdfBase64, pdf_url: result.pdfUrl, user_data: result.userData }),
       balance_after: result.balanceAfter
     }
   };
@@ -285,20 +286,9 @@ verificationRoutes.get('/history', async (req, res) => {
         : undefined;
       const ticketId = metadataTicket ?? providerTicket ?? null;
       const pii = decryptTransactionPII(metadata);
-      // Older successful Techhub responses stored the provider payload under
-      // `user_data`, including its own `pdf_base64`.  Read that nested shape
-      // too, so an already-paid slip can be recovered without another call.
-      const userData = pii?.user_data as Record<string, unknown> | undefined;
-      const documentAvailable =
-        (typeof pii?.pdf_base64 === 'string' && pii.pdf_base64.trim().length > 0) ||
-        (typeof pii?.pdfBase64 === 'string' && pii.pdfBase64.trim().length > 0) ||
-        (typeof userData?.pdf_base64 === 'string' && userData.pdf_base64.trim().length > 0) ||
-        (typeof userData?.pdfBase64 === 'string' && userData.pdfBase64.trim().length > 0) ||
-        (typeof pii?.pdf_url === 'string' && pii.pdf_url.trim().length > 0) ||
-        (typeof pii?.pdfUrl === 'string' && pii.pdfUrl.trim().length > 0) ||
-        (typeof userData?.pdf_url === 'string' && userData.pdf_url.trim().length > 0) ||
-        (typeof userData?.pdfUrl === 'string' && userData.pdfUrl.trim().length > 0) ||
-        (typeof userData?.slip_url === 'string' && userData.slip_url.trim().length > 0);
+      // Provider responses may store the downloadable slip beside or inside
+      // user_data. Use the same check as the result/status endpoints.
+      const documentAvailable = hasDownloadableSlipDocument(pii);
       return {
         transaction_id: transaction.id,
         reference: transaction.reference,
