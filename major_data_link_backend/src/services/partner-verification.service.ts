@@ -5,6 +5,7 @@ import { mergeSealedPII, openPII, sealPII } from '../lib/pii.js';
 import {
   compactVerificationSlipPii,
   compactVerificationUserData,
+  findVerificationSlipArtifact,
   isVerificationSlipExpired,
   VERIFICATION_SLIP_RETENTION_MS
 } from '../lib/verification-slip.js';
@@ -504,7 +505,7 @@ export async function purchasePartnerSlip(params: {
   // Record the provider that ACTUALLY fulfilled this request, not a hardcoded 'techhub'.
   const storedUserData = compactVerificationUserData(provider.userData);
   const compactedPii = compactVerificationSlipPii((debit.transaction.metadata as Record<string, unknown> | null)?.pii, {
-    ...params.pii, user_data: storedUserData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl
+    ...params.pii, user_data: provider.userData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl
   });
   const slipExpiresAt = new Date(Date.now() + VERIFICATION_SLIP_RETENTION_MS);
   const completionMetadata = { service: params.service, unit_price: koboToNaira(debit.transaction.amountKobo),
@@ -518,7 +519,8 @@ export async function purchasePartnerSlip(params: {
     completionMetadata
   );
   console.info('[partner-verification] synchronous lookup saved', JSON.stringify({ reference: transaction.reference, provider: actualProvider, status: transaction.status.toLowerCase() }));
-  return { status: true, message: provider.message, reference: transaction.reference, balanceAfter: koboToNaira(transaction.balanceAfterKobo), userData: storedUserData, pdfBase64: provider.pdfBase64, pdfUrl: provider.pdfUrl };
+  const artifact = findVerificationSlipArtifact(compactedPii.pii);
+  return { status: true, message: provider.message, reference: transaction.reference, balanceAfter: koboToNaira(transaction.balanceAfterKobo), userData: storedUserData, ...artifact };
 }
 
 async function settlePartnerSlip(input: {
@@ -559,7 +561,7 @@ async function settlePartnerSlip(input: {
     }
     const storedUserData = compactVerificationUserData(provider.userData);
     const compactedPii = compactVerificationSlipPii((debit.transaction.metadata as Record<string, unknown> | null)?.pii, {
-      ...params.pii, user_data: storedUserData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl
+      ...params.pii, user_data: provider.userData, pdf_base64: provider.pdfBase64, pdf_url: provider.pdfUrl
     });
     const slipExpiresAt = new Date(Date.now() + VERIFICATION_SLIP_RETENTION_MS);
     const metadata = { service: params.service, unit_price: koboToNaira(debit.transaction.amountKobo),
@@ -593,12 +595,13 @@ export async function getPartnerSlipStatus(params: { partnerId: string; referenc
     if (metadata?.slip_processing === 'unknown' || metadata?.reconciliation) return { state: 'review' as const, message: 'The provider result needs reconciliation. Please do not submit this request again.' };
     return { state: 'processing' as const };
   }
-  const pii = openPII<{ user_data?: Record<string, unknown>; pdf_base64?: string; pdf_url?: string }>(metadata?.pii);
+  const pii = openPII<Record<string, unknown>>(metadata?.pii);
   if (transaction.status === TransactionStatus.SUCCESS) {
     const slipExpired = isVerificationSlipExpired(metadata, transaction.updatedAt);
+    const artifact = slipExpired ? {} : findVerificationSlipArtifact(pii);
     return { state: 'success' as const, reference: transaction.reference, balanceAfter: koboToNaira(transaction.balanceAfterKobo),
-      userData: compactVerificationUserData(pii?.user_data), pdfBase64: slipExpired ? undefined : pii?.pdf_base64,
-      pdfUrl: slipExpired ? undefined : pii?.pdf_url };
+      userData: compactVerificationUserData(pii?.user_data as Record<string, unknown> | undefined),
+      pdfBase64: artifact.pdfBase64, pdfUrl: artifact.pdfUrl };
   }
   return { state: 'failed' as const, message: typeof metadata?.failure_reason === 'string' ? metadata.failure_reason : 'The verification could not be completed; payment has been refunded.' };
 }

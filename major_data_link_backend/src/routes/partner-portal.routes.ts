@@ -697,7 +697,12 @@ partnerPortalRoutes.get('/transactions', requirePartnerSession, async (req, res)
   const query = partnerTransactionQuery.parse(req.query);
   const where = transactionWhere(req.partner!.id, query);
   const [transactions, total] = await Promise.all([
-    prisma.partnerTransaction.findMany({ where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: query.offset, take: query.limit }),
+    prisma.partnerTransaction.findMany({
+      where, orderBy: [{ createdAt: 'desc' }, { id: 'desc' }], skip: query.offset, take: query.limit,
+      // The portal's history serializer does not use metadata. Excluding it
+      // prevents every page load from reading encrypted verification PDFs.
+      select: { id: true, reference: true, type: true, status: true, amountKobo: true, costKobo: true, balanceBeforeKobo: true, balanceAfterKobo: true, providerRef: true, idempotencyKey: true, description: true, createdAt: true, updatedAt: true }
+    }),
     prisma.partnerTransaction.count({ where })
   ]);
 

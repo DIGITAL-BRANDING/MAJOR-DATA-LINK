@@ -6,6 +6,7 @@ import { mergeSealedPII, openPII, sealPII } from '../lib/pii.js';
 import {
   compactVerificationSlipPii,
   compactVerificationUserData,
+  findVerificationSlipArtifact,
   isVerificationSlipExpired,
   VERIFICATION_SLIP_RETENTION_MS
 } from '../lib/verification-slip.js';
@@ -969,7 +970,9 @@ async function purchaseSlip(params: {
     const storedUserData = compactVerificationUserData(result.userData);
     const compactedPii = compactVerificationSlipPii(existingMetadata?.pii, {
       ...params.pii,
-      user_data: storedUserData,
+      // Extract a provider PDF nested in user_data before sanitizing it for
+      // storage as the customer-facing identity fields.
+      user_data: result.userData,
       pdf_base64: result.pdfBase64,
       pdf_url: result.pdfUrl
     });
@@ -1056,8 +1059,8 @@ async function purchaseSlip(params: {
       reference: debit.reference,
       transactionId: debit.transaction.id,
       userData: storedUserData,
-      pdfBase64: result.pdfBase64,
-      pdfUrl: result.pdfUrl,
+      pdfBase64: compactedPii.pii.pdf_base64 as string | undefined,
+      pdfUrl: compactedPii.pii.pdf_url as string | undefined,
       balanceAfter: debit.balanceAfter
     };
   }
@@ -1189,7 +1192,7 @@ export async function getSlipStatus(params: { userId: string; reference: string 
       reference: transaction.reference,
       transactionId: transaction.id,
       userData: compactVerificationUserData(pii?.user_data),
-      documentAvailable: !slipExpired && hasDownloadableSlipDocument(pii)
+      documentAvailable: !slipExpired && hasDownloadableSlipDocument({ ...pii, ...findVerificationSlipArtifact(pii) })
     };
   }
   const fulfillment = metadata?.fulfillment && typeof metadata.fulfillment === 'object'

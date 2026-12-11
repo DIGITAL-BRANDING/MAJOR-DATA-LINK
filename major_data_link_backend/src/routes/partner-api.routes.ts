@@ -213,7 +213,10 @@ partnerApiRoutes.get('/dashboard', async (req, res) => {
       select: { status: true, amountKobo: true, createdAt: true }
     }),
     prisma.partnerTransaction.findMany({
-      where: { partnerId: req.partner!.id }, orderBy: { createdAt: 'desc' }, take: 20
+      where: { partnerId: req.partner!.id }, orderBy: { createdAt: 'desc' }, take: 20,
+      // Dashboard cards only need transaction summary fields. Selecting the
+      // whole row also fetched encrypted metadata containing verification PDFs.
+      select: { reference: true, status: true, amountKobo: true, balanceAfterKobo: true, type: true, createdAt: true }
     }),
     listPartnerEnterprisePrices(req.partner!.id)
   ]);
@@ -269,7 +272,11 @@ partnerApiRoutes.get('/webhook/deliveries', async (req, res) => {
 
 partnerApiRoutes.get('/transactions', async (req, res) => {
   const limit = Math.min(Math.max(Number(req.query.limit) || 20, 1), 100);
-  const transactions = await prisma.partnerTransaction.findMany({ where: { partnerId: req.partner!.id }, orderBy: { createdAt: 'desc' }, take: limit });
+  const transactions = await prisma.partnerTransaction.findMany({
+    where: { partnerId: req.partner!.id }, orderBy: { createdAt: 'desc' }, take: limit,
+    // Never transfer PII/PDF metadata for transaction-history summaries.
+    select: { reference: true, status: true, amountKobo: true, balanceAfterKobo: true, type: true, createdAt: true }
+  });
   res.json({ status: true, data: transactions.map(partnerTransactionResponse) });
 });
 

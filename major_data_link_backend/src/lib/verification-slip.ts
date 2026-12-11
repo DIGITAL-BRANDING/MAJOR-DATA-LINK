@@ -45,6 +45,16 @@ function findRootString(value: Record<string, unknown>, keys: Set<string>): stri
   return findString(value, keys);
 }
 
+/** Locate a provider document wherever an older provider response nested it. */
+export function findVerificationSlipArtifact(value: unknown): { pdfBase64?: string; pdfUrl?: string } {
+  const object = asRecord(value);
+  if (!object) return {};
+  return {
+    pdfBase64: findRootString(object, PDF_VALUE_KEYS),
+    pdfUrl: findRootString(object, PDF_URL_KEYS)
+  };
+}
+
 /** Removes PDF bytes/links from nested provider data while keeping identity fields/photos. */
 export function stripEmbeddedSlipArtifacts(value: unknown): unknown {
   if (Array.isArray(value)) return value.map(stripEmbeddedSlipArtifacts);
@@ -66,8 +76,7 @@ export function compactVerificationSlipPii(
 ): { sealed: SealedPII; pii: Record<string, unknown> } {
   const previous = openPII<Record<string, unknown>>(existing) ?? {};
   const source = { ...previous, ...additions };
-  const pdfBase64 = findRootString(source, PDF_VALUE_KEYS);
-  const pdfUrl = findRootString(source, PDF_URL_KEYS);
+  const { pdfBase64, pdfUrl } = findVerificationSlipArtifact(source);
   const userData = asRecord(source.user_data);
   const hasNormalizedUserData = Boolean(userData && Object.keys(userData).length > 0);
   const compact: Record<string, unknown> = { ...source };

@@ -8,7 +8,7 @@ import { assertSafeWebhookUrl } from '../services/partner-webhook.service.js';
 import { ApiError } from '../middleware/error.js';
 import { refundWallet } from '../services/wallet.service.js';
 import { publicVerificationMessage } from '../lib/public-verification-message.js';
-import { isNinBvnVerificationSlipService, isVerificationSlipExpired, verificationSlipExpiry } from '../lib/verification-slip.js';
+import { findVerificationSlipArtifact, isNinBvnVerificationSlipService, isVerificationSlipExpired, verificationSlipExpiry } from '../lib/verification-slip.js';
 
 export const transactionRoutes = Router();
 
@@ -95,6 +95,7 @@ function storedServiceDocument(metadata: unknown, updatedAt?: Date): StoredServi
   const record = metadata as Record<string, unknown>;
   if (updatedAt && isNinBvnVerificationSlipService(record.service) && isVerificationSlipExpired(record, updatedAt)) return null;
   const pii = openPII<Record<string, unknown>>(record.pii);
+  const artifact = findVerificationSlipArtifact(pii);
   const userData = pii?.user_data as Record<string, unknown> | undefined;
   const base64Candidates: Array<{ value: unknown; label: string }> = [
     // A completed CAC certificate is the customer-facing document. Fall back
@@ -103,6 +104,7 @@ function storedServiceDocument(metadata: unknown, updatedAt?: Date): StoredServi
     { value: pii?.submission_pdf_base64, label: 'submission form' },
     { value: pii?.pdf_base64, label: 'service slip' },
     { value: pii?.pdfBase64, label: 'service slip' },
+    { value: artifact.pdfBase64, label: 'service slip' },
     { value: userData?.pdf_base64, label: 'service slip' },
     { value: userData?.pdfBase64, label: 'service slip' },
     // A few older locally-generated records used this top-level field.
@@ -120,6 +122,7 @@ function storedServiceDocument(metadata: unknown, updatedAt?: Date): StoredServi
         const urlCandidates: Array<{ value: unknown; label: string }> = [
           { value: pii?.pdf_url, label: 'service slip' },
           { value: pii?.pdfUrl, label: 'service slip' },
+          { value: artifact.pdfUrl, label: 'service slip' },
           { value: userData?.pdf_url, label: 'service slip' },
           { value: userData?.pdfUrl, label: 'service slip' },
           { value: userData?.slip_url, label: 'service slip' }
