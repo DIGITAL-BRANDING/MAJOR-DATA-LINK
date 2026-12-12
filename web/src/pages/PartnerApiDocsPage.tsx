@@ -380,7 +380,7 @@ export default function PartnerApiDocsPage() {
           </EndpointCard>
           <EndpointCard method="POST" path="/identity/jamb" title="JAMB Services" icon={FileText}>
             <ParamsTable rows={[
-              { name: 'service', type: 'string', required: true, desc: 'cbt_practice_software, original_result, admission_letter, exam_slip, or result_slip' },
+              { name: 'service', type: 'string', required: true, desc: 'cbt_practice_software, original_result, admission_letter, exam_slip, result_slip, admission_status, reprint_registration_slip, reprint_change_of_course_slip, reprint_original_result_slip, caps_score_screenshot, retrieve_jamb_email, check_olevel_upload, reprint_indemnity_form, or check_transfer_approval. Unpriced items become available after admin sets a price and activates them.' },
               { name: 'registration_number', type: 'string', required: true, desc: 'JAMB Registration Number' },
               { name: 'candidate_full_name', type: 'string', required: true, desc: 'Candidate full name' },
               { name: 'exam_year', type: 'number', required: true, desc: '4-digit exam year' }

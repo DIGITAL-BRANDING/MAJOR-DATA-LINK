@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { CheckCircle2, Clock3, GraduationCap, Loader2, Send } from 'lucide-react';
+import { CheckCircle2, Clock3, GraduationCap, Loader2, Search, Send } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { PinConfirmDialog } from '../components/PinConfirmDialog';
 import { api } from '../lib/api';
@@ -29,6 +29,9 @@ export default function JambServicesPage() {
   const [showPin, setShowPin] = useState(false);
   const [feedback, setFeedback] = useState<{ message: string; status: 'success' | 'error' } | null>(null);
   const [cbt, setCbt] = useState({ email: '', phone: '', organization_name: '', staff_count: '', trainees_count: '', whatsapp_number: '' });
+  const [requestReference, setRequestReference] = useState('');
+  const [checkingStatus, setCheckingStatus] = useState(false);
+  const [statusResult, setStatusResult] = useState<{ reference: string; status: string; description: string } | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -63,7 +66,9 @@ export default function JambServicesPage() {
     try {
       const service = services.find((item) => item.id === serviceId)!;
       const payload = serviceId === 'cbt_practice_software' ? { service: service.id, ...cbt, pin } : { service: service.id, registration_number: registrationNumber.trim(), candidate_full_name: fullName.trim(), exam_year: Number(examYear), pin };
-      await api.post('/jamb/requests', payload);
+      const response = await api.post<{ status: boolean; data: { reference: string } }>('/jamb/requests', payload);
+      setRequestReference(response.data.reference);
+      setStatusResult(null);
       setRegistrationNumber(''); setFullName(''); setCbt({ email: '', phone: '', organization_name: '', staff_count: '', trainees_count: '', whatsapp_number: '' });
       setFeedback({
         message: `₦${service.price.toLocaleString()} has been deducted. Your request will be processed within 2–3 hours during 8:00 AM–6:00 PM, then delivered to My Deliveries.`,
@@ -76,6 +81,17 @@ export default function JambServicesPage() {
     }
   }
 
+  async function checkStatus(e: React.FormEvent) {
+    e.preventDefault();
+    setCheckingStatus(true); setFeedback(null); setStatusResult(null);
+    try {
+      const result = await api.get<{ status: boolean; data: { reference: string; status: string; description: string } }>(`/jamb/requests/${encodeURIComponent(requestReference.trim())}`);
+      setStatusResult(result.data);
+    } catch (error) {
+      setFeedback({ message: error instanceof Error ? error.message : 'Unable to check this JAMB request.', status: 'error' });
+    } finally { setCheckingStatus(false); }
+  }
+
   return (
     <AppShell>
       <div className="mx-auto max-w-3xl">
@@ -84,6 +100,17 @@ export default function JambServicesPage() {
           <h1 className="mt-4 font-display text-3xl font-bold">JAMB Services</h1>
           <p className="mt-2 max-w-xl text-sm leading-6 text-cream/80">Submit your details securely. We process the request and upload completed documents directly to your Deliveries section.</p>
         </header>
+
+        <section className="mt-6 rounded-2xl border border-parchment-line bg-parchment p-5">
+          <h2 className="font-display text-lg font-bold text-ink">Check request status</h2>
+          <p className="mt-1 text-sm text-ink-600">Enter the reference shown after you submit a JAMB request.</p>
+          <form onSubmit={checkStatus} className="mt-3 flex flex-col gap-3 sm:flex-row">
+            <input value={requestReference} onChange={(e) => setRequestReference(e.target.value)} required placeholder="JAMB request reference" className="min-w-0 flex-1 rounded-lg border border-parchment-line bg-cream px-3 py-2.5 text-sm" />
+            <button disabled={checkingStatus} className="flex items-center justify-center gap-2 rounded-lg bg-ink px-4 py-2.5 text-sm font-bold text-cream disabled:opacity-60">{checkingStatus ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}Check status</button>
+          </form>
+          {statusResult && <p className="mt-3 rounded-lg bg-gold-500/10 p-3 text-sm text-ink"><strong>{statusResult.description}:</strong> {statusResult.status === 'pending' ? 'Processing' : statusResult.status === 'success' ? 'Completed — check My Deliveries for your document.' : statusResult.status}</p>}
+          {feedback?.status === 'error' && <p className="mt-3 rounded-lg bg-ember-500/10 p-3 text-sm text-ember-600">{feedback.message}</p>}
+        </section>
 
         <div className="mt-6 grid gap-6 lg:grid-cols-[0.85fr_1.15fr]">
           <section className="rounded-2xl border border-parchment-line bg-parchment p-5">

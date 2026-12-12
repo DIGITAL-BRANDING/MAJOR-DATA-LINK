@@ -2,6 +2,8 @@ import { Prisma, TransactionType } from '@prisma/client';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { sealPII } from '../lib/pii.js';
+import { koboToNaira } from '../lib/money.js';
+import { prisma } from '../lib/prisma.js';
 import { requireAuth } from '../middleware/auth.js';
 import { ApiError } from '../middleware/error.js';
 import { pinField, requirePinConfirmation } from '../lib/require-pin.js';
@@ -35,6 +37,19 @@ jambRoutes.get('/services', async (_req, res) => {
     status: true,
     data: await listJambServices()
   });
+});
+
+jambRoutes.get('/requests/:reference', async (req, res) => {
+  const transaction = await prisma.transaction.findFirst({
+    where: { reference: req.params.reference, userId: req.user!.id, type: TransactionType.JAMB_SERVICE_REQUEST },
+    select: { reference: true, status: true, description: true, amountKobo: true, createdAt: true, updatedAt: true }
+  });
+  if (!transaction) throw new ApiError(404, 'JAMB request not found.', 'JAMB_REQUEST_NOT_FOUND');
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: true, data: {
+    reference: transaction.reference, status: transaction.status.toLowerCase(), description: transaction.description,
+    amount: koboToNaira(transaction.amountKobo), created_at: transaction.createdAt.toISOString(), updated_at: transaction.updatedAt.toISOString()
+  } });
 });
 
 /**
