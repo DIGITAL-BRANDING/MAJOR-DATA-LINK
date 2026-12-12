@@ -1,4 +1,4 @@
-import express, { type Request, type Router } from 'express';
+import type { Request, Router } from 'express';
 import { TransactionStatus, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { openPII } from '../lib/pii.js';
@@ -17,6 +17,10 @@ import { manualAutoDispatchProviderOptions } from '../services/manual-provider-a
 import { getVerificationFallbackOrder, listProviderAvailability, MANAGED_PROVIDERS, PROVIDER_LABELS, updateProviderAvailability, updateVerificationFallbackOrders, type ManagedProvider } from '../services/provider-settings.service.js';
 
 function escapeHtml(value: string) { return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!); }
+type FormidableFields = Record<string, string | string[] | undefined>;
+function formFields(req: Request): FormidableFields {
+  return ((req as unknown as { fields?: FormidableFields }).fields ?? {}) as FormidableFields;
+}
 function field(req: Request, name: string) {
   const body = req.body as Record<string, unknown> | undefined;
   const fields = (req as unknown as { fields?: Record<string, unknown> }).fields;
@@ -73,12 +77,12 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     const fallbackSettings = `<section class="card"><h2>NIN and BVN fallback order</h2><p>These priorities apply to retail and partner lookups. FranceVerified and Hubbu remain available in the system; add either to a list if you want it used as a fallback.</p><form method="post" action="/admin/providers/fallback">${orderFields('ninFallbackOrder', 'NIN', ninFallbackOrder)}${orderFields('bvnFallbackOrder', 'BVN', bvnFallbackOrder)}<button type="submit">Save fallback order</button></form></section>`;
     return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Providers</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top,.provider{display:flex;justify-content:space-between;align-items:center;gap:16px}.wrap{max-width:900px;margin:auto}.card{background:#fff;padding:20px;border:1px solid #dbe3ee;border-radius:12px;margin-top:18px}.provider{padding:15px 4px;border-bottom:1px solid #e7edf4}.provider:last-child{border:0}small{display:block;color:#64748b;margin-top:4px}.provider input{width:20px;height:20px;accent-color:#0b2f73}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}.hint{color:#64748b;font-size:13px}fieldset.order{border:1px solid #dbe3ee;border-radius:8px;margin:14px 0;padding:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}fieldset.order label{display:grid;gap:5px;color:#334155;font-weight:600}select{padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}button{margin-top:16px;background:#0b2f73;color:white;border:0;border-radius:7px;padding:11px 18px;font-weight:bold;cursor:pointer}</style></head><body><main class="wrap"><div class="top"><h1>PROVIDERS</h1><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<section class="card"><p>Turn providers on or off globally. Disabled providers will not appear as dispatch options and will be skipped by NIN/BVN fallback routing.</p><form method="post" action="/admin/providers">${rows}<button type="submit">Save provider availability</button></form><p><a href="/admin/manual-provider-dispatch">Manual Provider Dispatch & automatic submission settings →</a></p><p><a href="/admin/nin-bvn-provider">NIN/BVN service provider routing →</a></p></section>${fallbackSettings}</main></body></html>`);
   });
-  router.post('/providers', express.urlencoded({ extended: true, limit: '32kb' }), async (req: Request, res) => {
+  router.post('/providers', async (req: Request, res) => {
     const admin = req.session?.adminUser as AdminSessionUser | undefined;
     if (!admin) return res.redirect('/admin/login');
     if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can manage providers.');
-    const body = (req.body ?? {}) as Record<string, unknown>;
-    const next = Object.fromEntries(MANAGED_PROVIDERS.map((provider) => [provider, body[`provider_${provider}`] === 'true' || body[`provider_${provider}`] === true])) as Record<ManagedProvider, boolean>;
+    const body = formFields(req);
+    const next = Object.fromEntries(MANAGED_PROVIDERS.map((provider) => [provider, body[`provider_${provider}`] === 'true'])) as Record<ManagedProvider, boolean>;
     await updateProviderAvailability(next);
     const parseOrder = (prefix: string) => [...new Set(MANAGED_PROVIDERS.map((_, index) => {
       const value = body[`${prefix}_${index}`];
@@ -95,11 +99,11 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     return res.redirect('/admin/providers?flash=Provider+availability+saved.');
   });
 
-  router.post('/providers/fallback', express.urlencoded({ extended: true, limit: '32kb' }), async (req: Request, res) => {
+  router.post('/providers/fallback', async (req: Request, res) => {
     const admin = req.session?.adminUser as AdminSessionUser | undefined;
     if (!admin) return res.redirect('/admin/login');
     if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can manage providers.');
-    const body = (req.body ?? {}) as Record<string, unknown>;
+    const body = formFields(req);
     const parseOrder = (prefix: string): ManagedProvider[] => {
       const selected = MANAGED_PROVIDERS.map((_, index) => {
         const submitted = body[`${prefix}_${index}`];
