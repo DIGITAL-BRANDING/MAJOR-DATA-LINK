@@ -939,30 +939,15 @@ async function purchaseSlip(params: {
   }
 
   if (result.pending) {
-    const message = result.message || 'The provider accepted the request but has not confirmed the result yet.';
-    const metadata = (debit.transaction.metadata as Record<string, unknown> | null) ?? {};
-    await prisma.transaction.update({
-      where: { id: debit.transaction.id },
-      data: {
-        provider: actualProvider,
-        providerRef: result.providerRef ?? null,
-        metadata: { ...metadata, slip_processing: 'unknown', provider_outcome: 'unknown' } as Prisma.InputJsonValue
-      }
-    });
-    await flagPendingReconciliation({
-      transactionId: debit.transaction.id,
-      provider: actualProvider,
-      providerRef: result.providerRef,
-      providerMessage: message,
-      rawStatus: result.raw
-    });
+    const message = 'The provider did not return an immediate result. Your payment has been refunded; please try again later.';
+    const balanceAfterKobo = await failSlipAndRefund({ transactionId: debit.transaction.id, userId: params.userId, provider: actualProvider, message, metadata: debit.transaction.metadata as Record<string, unknown> | null, raw: result.raw });
     return {
       status: false,
-      pending: true,
-      message: 'The provider has not confirmed this request. It has been sent for review; please do not submit it again.',
+      pending: false,
+      message,
       reference: debit.reference,
       transactionId: debit.transaction.id,
-      balanceAfter: debit.balanceAfter
+      balanceAfter: koboToNaira(balanceAfterKobo)
     };
   }
 

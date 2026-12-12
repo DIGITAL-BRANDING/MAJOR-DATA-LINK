@@ -333,7 +333,10 @@ function verificationResponse(result: Awaited<ReturnType<typeof partnerVerificat
 }
 
 function partnerSlipAsync(req: Request) {
-  return req.query.async === '1';
+  // Identity slips are immediate lookups, not ticket-based submissions.
+  // Never let ?async=1 leave a partner debit pending in the background.
+  void req;
+  return false;
 }
 
 partnerApiRoutes.get('/verification/slip/:reference', async (req, res) => {

@@ -72,7 +72,9 @@ function idempotencyKeyFrom(req: Request) {
 }
 
 function wantsBackground(req: Request) {
-  return req.query.async === '1';
+  // NIN/BVN verification slips are immediate lookups, never ticket jobs.
+  void req;
+  return false;
 }
 
 const ninSlipTier = z.enum(['premium', 'standard', 'regular', 'vnin', 'personal']);

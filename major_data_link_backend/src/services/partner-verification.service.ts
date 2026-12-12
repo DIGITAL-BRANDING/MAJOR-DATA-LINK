@@ -480,8 +480,8 @@ export async function purchasePartnerSlip(params: {
   try { provider = await callPartnerSlipProvider(params.service, primaryProvider, debit.transaction.reference, call); }
   catch (error) {
     const message = error instanceof Error ? error.message : 'The verification provider outcome could not be confirmed.';
-    await leavePartnerSlipForReconciliation(debit.transaction.id, primaryProvider, message);
-    return { status: 'pending', message: 'We could not confirm the provider result. Your request is being checked; please do not submit it again.', reference: debit.transaction.reference, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
+    const reversed = await reversePartnerPurchase(debit.transaction.id, message);
+    return { status: false, message: 'The provider did not return an immediate result. Your payment has been refunded; please try again later.', reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
   }
   for (const fallbackProvider of fallbackProviders) {
     if (!canTryNextVerificationProvider(provider, params.fallbackOnPending === true)) break;
@@ -493,15 +493,15 @@ export async function purchasePartnerSlip(params: {
       provider = await callPartnerSlipProvider(params.service, fallbackProvider, debit.transaction.reference, fallbackCall);
     } catch (fallbackError) {
       const message = fallbackError instanceof Error ? fallbackError.message : 'The fallback provider could not complete the lookup.';
-      await leavePartnerSlipForReconciliation(debit.transaction.id, fallbackProvider, message);
-      return { status: 'pending', message: 'We could not confirm the provider result. Your request is being checked; please do not submit it again.', reference: debit.transaction.reference, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
+      const reversed = await reversePartnerPurchase(debit.transaction.id, message);
+      return { status: false, message: 'The provider did not return an immediate result. Your payment has been refunded; please try again later.', reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
     }
   }
   if (!provider.ok) {
     if (provider.pending) {
       const message = provider.message || 'The provider has not confirmed this verification yet.';
-      await leavePartnerSlipForReconciliation(debit.transaction.id, actualProvider, message, provider.providerRef);
-      return { status: 'pending', message: 'We could not confirm the provider result. Your request is being checked; please do not submit it again.', reference: debit.transaction.reference, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
+      const reversed = await reversePartnerPurchase(debit.transaction.id, message);
+      return { status: false, message: 'This provider requires delayed processing, which is not supported for instant verification slips. Your payment has been refunded.', reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
     }
     const reversed = await reversePartnerPurchase(debit.transaction.id, provider.message);
     return { status: false, message: provider.message, reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
