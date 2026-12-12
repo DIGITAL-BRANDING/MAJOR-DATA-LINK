@@ -100,10 +100,16 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     if (!admin) return res.redirect('/admin/login');
     if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can manage providers.');
     const body = (req.body ?? {}) as Record<string, unknown>;
-    const parseOrder = (prefix: string) => [...new Set(MANAGED_PROVIDERS.map((_, index) => {
-      const value = body[`${prefix}_${index}`];
-      return Array.isArray(value) ? value[0] : value;
-    }).filter((value): value is ManagedProvider => typeof value === 'string' && MANAGED_PROVIDERS.includes(value as ManagedProvider)))];
+    const parseOrder = (prefix: string): ManagedProvider[] => {
+      const selected = MANAGED_PROVIDERS.map((_, index) => {
+        const submitted = body[`${prefix}_${index}`];
+        const value = Array.isArray(submitted) ? submitted.at(-1) : submitted;
+        return typeof value === 'string' && MANAGED_PROVIDERS.includes(value as ManagedProvider)
+          ? value as ManagedProvider
+          : undefined;
+      }).filter((value): value is ManagedProvider => value !== undefined);
+      return [...new Set(selected)];
+    };
     const nin = parseOrder('ninFallbackOrder');
     const bvn = parseOrder('bvnFallbackOrder');
     if (!nin.length || !bvn.length) return res.redirect('/admin/providers?flash=Both+NIN+and+BVN+need+at+least+one+provider.');
