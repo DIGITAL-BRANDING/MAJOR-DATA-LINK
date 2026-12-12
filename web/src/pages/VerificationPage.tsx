@@ -57,7 +57,7 @@ const NON_REFUNDABLE_NOTICE: Record<string, { serviceName: string; etaLabel: str
 };
 
 const nin: Item[] = [
-  { id: 'by-nin', label: 'NIN Verification', path: '/verification/nin/by-nin', fields: ['nin'], icon: IdCard, tiers: ['premium', 'standard', 'regular', 'vnin', 'personal'] },
+  { id: 'by-nin', label: 'NIN Verification', path: '/verification/nin/by-nin', fields: ['nin'], icon: IdCard, tiers: ['premium', 'standard', 'regular', 'vnin', 'basic', 'personal'] },
   // Provider-pinned alternative to the generic 'by-nin'/'by-phone'/
   // 'demographic' tiles above and below: ONE tile per provider (Techhub =
   // V1=Techhub, V2=AbjikTech, V3=FranceVerified, V4=Hubbu); opening it shows a method picker (By NIN / By
@@ -213,6 +213,7 @@ const NIN_SLIP_IMAGES: Record<string, string> = {
   standard: '/branding/standard slip.jpg',
   regular: '/branding/regular slip.jpg',
   vnin: '/branding/Vnin slip.jpg',
+  basic: '/branding/regular slip.jpg',
   personal: '/branding/information slip.jpg',
 };
 
@@ -231,6 +232,7 @@ const NIN_SLIP_IMAGES_V3: Record<string, string> = {
 
 const TIER_LABELS: Record<string, string> = {
   vnin: 'V-NIN Slip',
+  basic: 'Basic Slip',
   personal: 'Personal Info Slip',
   smart: 'Smart ID Card Slip',
   portrait: 'Premium Portrait Slip',

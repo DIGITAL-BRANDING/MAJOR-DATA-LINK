@@ -76,6 +76,7 @@ function wantsBackground(req: Request) {
 }
 
 const ninSlipTier = z.enum(['premium', 'standard', 'regular', 'vnin', 'personal']);
+const managedNinSlipTier = z.enum([...ninSlipTier.options, 'basic']);
 // V3 (FranceVerified) additionally offers the smart-card and portrait layouts.
 const ninSlipTierV3 = z.enum([...ninSlipTier.options, 'smart', 'portrait']);
 const ninPhoneSlipTier = z.enum(['premium', 'standard', 'regular', 'personal']);
@@ -343,7 +344,7 @@ verificationRoutes.get('/history/:reference', async (req, res) => {
 // ── Slip lookups (synchronous) ────────────────────────────────────
 
 verificationRoutes.post('/nin/by-nin', async (req, res) => {
-  const body = z.object({ nin: z.string().trim().length(11), tier: ninSlipTier, ...pinField }).parse(req.body);
+  const body = z.object({ nin: z.string().trim().length(11), tier: managedNinSlipTier, ...pinField }).parse(req.body);
   await requirePinConfirmation(req.user!.id, body.pin);
   const result = await purchaseNinByNin({
     userId: req.user!.id,

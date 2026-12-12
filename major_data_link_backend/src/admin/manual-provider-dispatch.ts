@@ -14,7 +14,7 @@ import { koboToNaira } from '../lib/money.js';
 import { resendPartnerTransactionWebhook } from '../services/partner-webhook.service.js';
 import { getPricingSettings, updatePricingSettings } from '../services/pricing-settings.service.js';
 import { manualAutoDispatchProviderOptions } from '../services/manual-provider-auto-dispatch.service.js';
-import { listProviderAvailability, MANAGED_PROVIDERS, PROVIDER_LABELS, updateProviderAvailability, type ManagedProvider } from '../services/provider-settings.service.js';
+import { getVerificationFallbackOrder, listProviderAvailability, MANAGED_PROVIDERS, PROVIDER_LABELS, updateProviderAvailability, updateVerificationFallbackOrders, type ManagedProvider } from '../services/provider-settings.service.js';
 
 function escapeHtml(value: string) { return value.replace(/[&<>"']/g, (character) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]!); }
 function field(req: Request, name: string) {
@@ -64,10 +64,14 @@ export function registerManualProviderDispatchRoutes(router: Router) {
   router.get('/providers', async (req: Request, res) => {
     const admin = req.session?.adminUser as AdminSessionUser | undefined;
     if (!admin) return res.redirect('/admin/login');
-    const enabled = await listProviderAvailability();
+    const [enabled, ninFallbackOrder, bvnFallbackOrder] = await Promise.all([
+      listProviderAvailability(), getVerificationFallbackOrder('nin'), getVerificationFallbackOrder('bvn')
+    ]);
     const flash = typeof req.query.flash === 'string' ? escapeHtml(req.query.flash) : '';
-    const rows = MANAGED_PROVIDERS.map((provider) => `<label class="provider"><span><b>${PROVIDER_LABELS[provider]}</b><small>${provider === 'verifyplatform' ? 'NIN/BVN lookups, personalization, validation, BVN retrieval and IPE' : 'Enable or pause this provider across supported services'}</small></span><input type="checkbox" name="provider_${provider}" value="true" ${enabled[provider] ? 'checked' : ''}></label>`).join('');
-    return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Providers</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top,.provider{display:flex;justify-content:space-between;align-items:center;gap:16px}.wrap{max-width:850px;margin:auto}.card{background:#fff;padding:20px;border:1px solid #dbe3ee;border-radius:12px;margin-top:18px}.provider{padding:15px 4px;border-bottom:1px solid #e7edf4}.provider:last-child{border:0}small{display:block;color:#64748b;margin-top:4px}.provider input{width:20px;height:20px;accent-color:#0b2f73}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}button{margin-top:16px;background:#0b2f73;color:white;border:0;border-radius:7px;padding:11px 18px;font-weight:bold;cursor:pointer}</style></head><body><main class="wrap"><div class="top"><h1>PROVIDERS</h1><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<section class="card"><p>Turn providers on or off globally. Disabled providers will not appear as dispatch options and will be skipped by NIN/BVN fallback routing.</p><form method="post" action="/admin/providers">${rows}<button type="submit">Save provider availability</button></form><p><a href="/admin/manual-provider-dispatch">Manual Provider Dispatch & automatic submission settings →</a></p><p><a href="/admin/nin-bvn-provider">NIN/BVN service provider routing →</a></p></section></main></body></html>`);
+    const rows = MANAGED_PROVIDERS.map((provider) => `<label class="provider"><span><b>${PROVIDER_LABELS[provider]}</b><small>${provider === 'verifyplatform' ? 'NIN/BVN lookups, personalization, validation, BVN retrieval and IPE' : provider === 'hkverify' ? 'NIN/BVN slips by number, IPE Clearance and supported NIN Validation categories' : 'Enable or pause this provider across supported services'}</small></span><input type="checkbox" name="provider_${provider}" value="true" ${enabled[provider] ? 'checked' : ''}></label>`).join('');
+    const orderFields = (name: string, title: string, selected: ManagedProvider[]) => `<fieldset class="order"><legend>${title} fallback priority</legend><p class="hint">Providers are tried in this order. Disabled or unsupported providers are skipped.</p>${MANAGED_PROVIDERS.map((_, index) => `<label>${index === 0 ? 'First' : index === 1 ? 'Second' : `Priority ${index + 1}`}<select name="${name}_${index}"><option value="">Stop here</option>${MANAGED_PROVIDERS.map((provider) => `<option value="${provider}" ${selected[index] === provider ? 'selected' : ''}>${PROVIDER_LABELS[provider]}</option>`).join('')}</select></label>`).join('')}</fieldset>`;
+    const fallbackSettings = `<section class="card"><h2>NIN and BVN fallback order</h2><p>These priorities apply to retail and partner lookups. FranceVerified and Hubbu remain available in the system; add either to a list if you want it used as a fallback.</p><form method="post" action="/admin/providers/fallback">${orderFields('ninFallbackOrder', 'NIN', ninFallbackOrder)}${orderFields('bvnFallbackOrder', 'BVN', bvnFallbackOrder)}<button type="submit">Save fallback order</button></form></section>`;
+    return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Providers</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top,.provider{display:flex;justify-content:space-between;align-items:center;gap:16px}.wrap{max-width:900px;margin:auto}.card{background:#fff;padding:20px;border:1px solid #dbe3ee;border-radius:12px;margin-top:18px}.provider{padding:15px 4px;border-bottom:1px solid #e7edf4}.provider:last-child{border:0}small{display:block;color:#64748b;margin-top:4px}.provider input{width:20px;height:20px;accent-color:#0b2f73}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}.hint{color:#64748b;font-size:13px}fieldset.order{border:1px solid #dbe3ee;border-radius:8px;margin:14px 0;padding:14px;display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px}fieldset.order label{display:grid;gap:5px;color:#334155;font-weight:600}select{padding:8px;border:1px solid #cbd5e1;border-radius:6px;background:#fff}button{margin-top:16px;background:#0b2f73;color:white;border:0;border-radius:7px;padding:11px 18px;font-weight:bold;cursor:pointer}</style></head><body><main class="wrap"><div class="top"><h1>PROVIDERS</h1><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<section class="card"><p>Turn providers on or off globally. Disabled providers will not appear as dispatch options and will be skipped by NIN/BVN fallback routing.</p><form method="post" action="/admin/providers">${rows}<button type="submit">Save provider availability</button></form><p><a href="/admin/manual-provider-dispatch">Manual Provider Dispatch & automatic submission settings →</a></p><p><a href="/admin/nin-bvn-provider">NIN/BVN service provider routing →</a></p></section>${fallbackSettings}</main></body></html>`);
   });
   router.post('/providers', async (req: Request, res) => {
     const admin = req.session?.adminUser as AdminSessionUser | undefined;
@@ -76,8 +80,36 @@ export function registerManualProviderDispatchRoutes(router: Router) {
     const body = (req.body ?? {}) as Record<string, unknown>;
     const next = Object.fromEntries(MANAGED_PROVIDERS.map((provider) => [provider, body[`provider_${provider}`] === 'true' || body[`provider_${provider}`] === true])) as Record<ManagedProvider, boolean>;
     await updateProviderAvailability(next);
+    const parseOrder = (prefix: string) => [...new Set(MANAGED_PROVIDERS.map((_, index) => {
+      const value = body[`${prefix}_${index}`];
+      return Array.isArray(value) ? value[0] : value;
+    }).filter((value): value is ManagedProvider => typeof value === 'string' && MANAGED_PROVIDERS.includes(value as ManagedProvider)))];
+    const ninOrder = parseOrder('ninFallbackOrder');
+    const bvnOrder = parseOrder('bvnFallbackOrder');
+    if (ninOrder.length || bvnOrder.length) {
+      const currentNin = await getVerificationFallbackOrder('nin');
+      const currentBvn = await getVerificationFallbackOrder('bvn');
+      await updateVerificationFallbackOrders({ nin: ninOrder.length ? ninOrder : currentNin, bvn: bvnOrder.length ? bvnOrder : currentBvn });
+    }
     await logAdminAction({ adminId: admin.id, action: 'UPDATE_PROVIDER_AVAILABILITY', targetType: 'PricingSettings', targetId: 'default', metadata: next });
     return res.redirect('/admin/providers?flash=Provider+availability+saved.');
+  });
+
+  router.post('/providers/fallback', async (req: Request, res) => {
+    const admin = req.session?.adminUser as AdminSessionUser | undefined;
+    if (!admin) return res.redirect('/admin/login');
+    if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can manage providers.');
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const parseOrder = (prefix: string) => [...new Set(MANAGED_PROVIDERS.map((_, index) => {
+      const value = body[`${prefix}_${index}`];
+      return Array.isArray(value) ? value[0] : value;
+    }).filter((value): value is ManagedProvider => typeof value === 'string' && MANAGED_PROVIDERS.includes(value as ManagedProvider)))];
+    const nin = parseOrder('ninFallbackOrder');
+    const bvn = parseOrder('bvnFallbackOrder');
+    if (!nin.length || !bvn.length) return res.redirect('/admin/providers?flash=Both+NIN+and+BVN+need+at+least+one+provider.');
+    await updateVerificationFallbackOrders({ nin, bvn });
+    await logAdminAction({ adminId: admin.id, action: 'UPDATE_VERIFICATION_FALLBACK_ORDER', targetType: 'PricingSettings', targetId: 'default', metadata: { nin, bvn } });
+    return res.redirect('/admin/providers?flash=Fallback+orders+saved.');
   });
 
   router.get('/manual-provider-dispatch', async (req: Request, res) => {
@@ -92,7 +124,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       ]
     };
     const partnerWhere = { status: { in: activeStatuses }, OR: [where, { type: TransactionType.TIN_SERVICE_REQUEST, provider: null }] };
-    const recentWhere = { type: TransactionType.IDENTITY_SERVICE_REQUEST, provider: { in: ['techhub', 'abjiktech', 'franceverified', 'hubbu', 'verifyplatform'] }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } };
+    const recentWhere = { type: TransactionType.IDENTITY_SERVICE_REQUEST, provider: { in: ['hkverify', 'techhub', 'abjiktech', 'franceverified', 'hubbu', 'verifyplatform'] }, createdAt: { gte: new Date(Date.now() - 30 * 24 * 60 * 60 * 1000) } };
     const [customers, partners, recentCustomers, recentPartners, autoSettings] = await Promise.all([
       prisma.transaction.findMany({ where, include: { user: { select: { fullName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),
       prisma.partnerTransaction.findMany({ where: partnerWhere, include: { partner: { select: { businessName: true, email: true } } }, orderBy: { createdAt: 'desc' } }),

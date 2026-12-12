@@ -33,7 +33,9 @@ import { checkIpeClearanceFV, submitIpeClearanceFV } from './franceverified-ipe-
 import { hubbuService, hubbuIdempotencyKey, hubbuRequestHash } from './hubbu.service.js';
 import { monnifyVerificationService } from './monnify-verification.service.js';
 import { verifyPlatformService } from './verifyplatform.service.js';
+import { hkVerifyService } from './hkverify.service.js';
 import { isProviderEnabled } from './provider-settings.service.js';
+import { getVerificationFallbackOrder } from './provider-settings.service.js';
 import { notifyUser } from './notification.service.js';
 import { enqueueUserNotificationDelivery } from './notification-delivery.service.js';
 
@@ -50,7 +52,7 @@ const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
  * franceverified-slip-adapter.service.ts).
  */
 /** `manual` keeps an accepted request in our encrypted queue for an admin. */
-export type VerificationProvider = 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'monnify' | 'verifyplatform' | 'manual';
+export type VerificationProvider = 'hkverify' | 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'monnify' | 'verifyplatform' | 'manual';
 
 /**
  * Emits operational timing and the selected service provider: no user ID,
@@ -85,6 +87,7 @@ const SERVICE_KEYS = [
   'NIN_SLIP_STANDARD',
   'NIN_SLIP_REGULAR',
   'NIN_SLIP_VNIN',
+  'NIN_SLIP_BASIC',
   'NIN_PERSONAL_INFO_SLIP',
   'NIN_PHONE_SLIP_PREMIUM',
   'NIN_PHONE_SLIP_STANDARD',
@@ -187,6 +190,7 @@ const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; p
   NIN_SLIP_STANDARD: { label: 'NIN Slip (Standard) — by NIN', price: 120 },
   NIN_SLIP_REGULAR: { label: 'NIN Slip (Regular) — by NIN', price: 120 },
   NIN_SLIP_VNIN: { label: 'NIN Slip (VNIN) — by NIN', price: 120 },
+  NIN_SLIP_BASIC: { label: 'NIN Slip (Basic) — by NIN', price: 120 },
   NIN_PERSONAL_INFO_SLIP: { label: 'NIN Personal Information Slip — by NIN', price: 120 },
   NIN_PHONE_SLIP_PREMIUM: { label: 'NIN Slip (Premium) — by Phone', price: 130 },
   NIN_PHONE_SLIP_STANDARD: { label: 'NIN Slip (Standard) — by Phone', price: 130 },
@@ -745,10 +749,18 @@ async function purchaseSlip(params: {
   // A pinned provider (the V1..V4 tiles) is the primary lookup. providerOrder only
   // sequences the fallbacks. It used to be read first, so V2/V4 customers were
   // always sent to Techhub before AbjikTech/Hubbu.
-  let primaryProvider = params.providerOverride ?? params.providerOrder?.[0] ?? price.provider;
-  const preferredFallbacks: Exclude<VerificationProvider, 'manual'>[] = params.providerOrder
-    ? [...params.providerOrder.slice(0, 1), 'verifyplatform', ...params.providerOrder.slice(1)]
-    : ['verifyplatform', 'techhub', 'abjiktech', 'hubbu', 'franceverified', 'monnify'];
+  const domain = params.transactionType === TransactionType.BVN_VERIFICATION ? 'bvn' : 'nin';
+  const configuredFallbackOrder = await getVerificationFallbackOrder(domain);
+  if (!providerCalls.hkverify) {
+    const tierValue = params.operational.tier;
+    if (params.transactionType === TransactionType.BVN_VERIFICATION && typeof params.pii.bvn === 'string' && (tierValue === 'premium' || tierValue === 'standard')) {
+      providerCalls.hkverify = () => hkVerifyService.bvnSlip(params.pii.bvn as string, tierValue);
+    } else if (params.operational.mode === 'by_nin' && typeof params.pii.nin === 'string' && ['premium', 'standard', 'regular', 'vnin', 'basic'].includes(String(tierValue))) {
+      providerCalls.hkverify = () => hkVerifyService.ninByNin(params.pii.nin as string, tierValue as TechhubSlipTier | 'basic');
+    }
+  }
+  let primaryProvider = params.providerOverride ?? configuredFallbackOrder[0] ?? params.providerOrder?.[0] ?? price.provider;
+  const preferredFallbacks: Exclude<VerificationProvider, 'manual'>[] = configuredFallbackOrder;
   const providerPriority = [...new Set<Exclude<VerificationProvider, 'manual'>>([primaryProvider as Exclude<VerificationProvider, 'manual'>, ...preferredFallbacks])];
   const enabledProviders = new Set<Exclude<VerificationProvider, 'manual'>>();
   if (primaryProvider !== 'manual') {
@@ -1206,14 +1218,16 @@ export async function getSlipStatus(params: { userId: string; reference: string 
   return { state: 'failed', message };
 }
 
-const NIN_SLIP_SERVICE_BY_TIER: Record<TechhubSlipTier, VerificationServiceKey> = {
+const NIN_SLIP_SERVICE_BY_TIER: Record<TechhubSlipTier | 'basic', VerificationServiceKey> = {
   premium: 'NIN_SLIP_PREMIUM',
   standard: 'NIN_SLIP_STANDARD',
   regular: 'NIN_SLIP_REGULAR',
-  vnin: 'NIN_SLIP_VNIN'
+  vnin: 'NIN_SLIP_VNIN',
+  basic: 'NIN_SLIP_BASIC'
 };
 
 type NinSlipChoice = TechhubSlipTier | 'personal';
+type ManagedNinSlipChoice = NinSlipChoice | 'basic';
 type NinPhoneSlipChoice = Exclude<TechhubSlipTier, 'vnin'> | 'personal';
 /** FranceVerified supports two layouts Techhub and AbjikTech don't: smart and portrait. */
 type NinV3SlipChoice = NinSlipChoice | 'smart' | 'portrait';
@@ -1263,7 +1277,8 @@ const BVN_SLIP_SERVICE_BY_TIER: Record<TechhubBvnTier, VerificationServiceKey> =
 
 type SlipRequestOptions = { idempotencyKey?: string; background?: boolean };
 
-export function purchaseNinByNin(params: { userId: string; nin: string; tier: NinSlipChoice } & SlipRequestOptions) {
+export function purchaseNinByNin(params: { userId: string; nin: string; tier: ManagedNinSlipChoice } & SlipRequestOptions) {
+  const otherProviderTier: TechhubSlipTier = params.tier === 'personal' || params.tier === 'basic' ? 'regular' : params.tier;
   return purchaseSlip({
     userId: params.userId,
     service: params.tier === 'personal' ? 'NIN_PERSONAL_INFO_SLIP' : NIN_SLIP_SERVICE_BY_TIER[params.tier],
@@ -1279,25 +1294,26 @@ export function purchaseNinByNin(params: { userId: string; nin: string; tier: Ni
     // which slip layout we render from the result. Admin can still price
     // each tier differently.
     callByProvider: {
-      techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, params.tier),
-      abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
-      hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : params.tier }),
+      techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, otherProviderTier as TechhubSlipTier),
+      abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : otherProviderTier as TechhubSlipTier, params.tier === 'personal'),
+      hubbu: () => hubbuService.verifyNin({ method: 'nin', nin: params.nin, slip_type: params.tier === 'personal' ? 'standard' : otherProviderTier as TechhubSlipTier }),
       monnify: () => params.tier === 'personal'
         ? monnifyVerificationService.ninPersonalInfoByNin(params.nin)
-        : monnifyVerificationService.ninByNin(params.nin, params.tier),
+        : monnifyVerificationService.ninByNin(params.nin, otherProviderTier as TechhubSlipTier),
       // Same data for every tier; only the rendered layout differs.
-      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal'),
-      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
+      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, params.tier === 'basic' ? 'regular' : franceSlipTier(params.tier), params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : otherProviderTier),
+      hkverify: () => hkVerifyService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
     },
     // The regular admin-routed tile can use the same provider coverage as
     // V1/V2 if one provider's dataset cannot find an otherwise valid NIN.
     // Only a no-record response triggers this; provider outages and other
     // errors keep their original message and never fan out a second lookup.
     retryNoRecordWith: {
-      techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, params.tier),
-      abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier, params.tier === 'personal'),
-      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, franceSlipTier(params.tier), params.tier === 'personal'),
-      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : params.tier)
+      techhub: () => params.tier === 'personal' ? techhubService.ninPersonalInfoByNin(params.nin) : techhubService.ninByNin(params.nin, otherProviderTier as TechhubSlipTier),
+      abjiktech: () => abjikTechService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : otherProviderTier as TechhubSlipTier, params.tier === 'personal'),
+      franceverified: () => franceverifiedSlipAdapter.ninByNin(params.nin, params.tier === 'basic' ? 'regular' : franceSlipTier(params.tier), params.tier === 'personal'),
+      verifyplatform: () => verifyPlatformService.ninByNin(params.nin, params.tier === 'personal' ? 'regular' : otherProviderTier)
     }
   });
 }
@@ -2105,7 +2121,8 @@ export function submitNinValidation(params: { userId: string; nin: string; valid
     callByProvider: {
       techhub: () => techhubService.submitNinValidation(params.nin, params.validationType),
       franceverified: () => submitNinValidationFV(params.nin, params.validationType),
-      verifyplatform: () => verifyPlatformService.submitNinValidation(params.nin, params.validationType ?? 'nin_validation')
+      verifyplatform: () => verifyPlatformService.submitNinValidation(params.nin, params.validationType ?? 'nin_validation'),
+      hkverify: () => hkVerifyService.submitNinValidation(params.nin, params.validationType)
     }
   });
 }
@@ -2117,7 +2134,8 @@ export function checkNinValidationStatus(params: { userId: string; ticketId: str
       techhub: (id) => techhubService.checkNinValidation(id),
       abjiktech: (id) => abjikTicketService.checkNinValidation(id),
       franceverified: (id) => checkNinValidationFV(id),
-      verifyplatform: (id) => verifyPlatformService.checkNinValidation(id)
+      verifyplatform: (id) => verifyPlatformService.checkNinValidation(id),
+      hkverify: (id) => hkVerifyService.checkNinValidation(id)
     }
   });
 }
@@ -2189,7 +2207,8 @@ export function submitIpeClearance(params: {
       hubbu: () => hubbuService.submit('/ipe/clearance', { payload: { tracking_id: params.trackingId, ipe_type: params.ipeType } }),
       verifyplatform: () => params.ipeType === 'modification_ipe'
         ? verifyPlatformService.submitIpeModification(params.trackingId)
-        : verifyPlatformService.submitIpe(params.trackingId)
+        : verifyPlatformService.submitIpe(params.trackingId),
+      hkverify: () => hkVerifyService.submitIpe(params.trackingId)
     }
   });
 }
@@ -2197,7 +2216,7 @@ export function checkIpeClearanceStatus(params: { userId: string; ticketId: stri
   return checkAsyncServiceStatus({
     userId: params.userId,
     ticketId: params.ticketId,
-    callByProvider: { techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), hubbu: hubbuPendingStatus, verifyplatform: (id) => verifyPlatformService.checkIpe(id) }
+    callByProvider: { techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), hubbu: hubbuPendingStatus, verifyplatform: (id) => verifyPlatformService.checkIpe(id), hkverify: (id) => hkVerifyService.checkIpe(id) }
   });
 }
 

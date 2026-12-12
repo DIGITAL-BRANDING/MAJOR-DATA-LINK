@@ -360,10 +360,13 @@ function asyncVerificationResponse(result: { reference: string; ticketId: string
 partnerApiRoutes.post('/verification/nin/by-nin', async (req, res) => {
   const body = z.object({
     nin: z.string().trim().length(11),
-    tier: z.enum(['premium', 'standard', 'regular', 'vnin']),
-    version: z.enum(['v1', 'v2', 'managed']).default('v1')
+    tier: z.enum(['premium', 'standard', 'regular', 'vnin', 'basic']),
+    version: z.enum(['v1', 'v2', 'managed']).optional()
+  }).superRefine((value, ctx) => {
+    if (value.tier === 'basic' && value.version && value.version !== 'managed') ctx.addIssue({ code: 'custom', path: ['version'], message: 'Basic NIN slips are available through the managed lookup only.' });
   }).parse(req.body);
-  const result = await partnerVerification.ninByNin(req.partner!.id, body.nin, body.tier, idempotencyKeyFrom(req), body.version, partnerSlipAsync(req));
+  const version = body.version ?? (body.tier === 'basic' ? 'managed' : 'v1');
+  const result = await partnerVerification.ninByNin(req.partner!.id, body.nin, body.tier, idempotencyKeyFrom(req), version, partnerSlipAsync(req));
   res.set('Cache-Control', 'no-store');
   res.status(partnerSlipAsync(req) && result.status === 'pending' ? 202 : 200).json(verificationResponse(result));
 });
