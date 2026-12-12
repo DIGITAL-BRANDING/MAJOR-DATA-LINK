@@ -185,9 +185,6 @@ export function createApp() {
   app.use('/api/chat/guest', express.json({ limit: '10kb' }), guestChatRoutes);
 
   // Support the largest validated base64 document/photo payloads.
-  // The server-rendered Admin forms submit application/x-www-form-urlencoded.
-  // Parse these before mounting /admin so provider settings forms populate req.body.
-  app.use(express.urlencoded({ extended: true, limit: '1mb' }));
   app.use(express.json({ limit: '8mb' }));
 
   app.use('/api/auth', authLimiter, authRoutes);
