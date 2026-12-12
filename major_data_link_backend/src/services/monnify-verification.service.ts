@@ -1,6 +1,4 @@
-import { nanoid } from 'nanoid';
 import { env } from '../config/env.js';
-import { renderIdentitySlipPdf, renderPersonalInformationSlipPdf, type IdentitySlipField, type IdentitySlipTier } from '../lib/render-identity-slip-pdf.js';
 import type { TechhubSlipResult, TechhubSlipTier } from './techhub.service.js';
 
 type MonnifyEnvelope = {
@@ -63,32 +61,8 @@ async function getAccessToken(forceRefresh = false): Promise<string> {
   return tokenRequest;
 }
 
-function fields(data: NonNullable<MonnifyEnvelope['responseBody']>): IdentitySlipField[] {
-  return [
-    { label: 'National Identification Number', value: data.nin },
-    { label: 'First name', value: data.firstName },
-    { label: 'Last name', value: data.lastName },
-    { label: 'Date of birth', value: data.dateOfBirth },
-    { label: 'Gender', value: data.gender },
-    { label: 'Phone number', value: data.phoneNumber },
-    { label: 'NIN verification match', value: data.ninInformationMatch === true ? 'Verified' : 'Not verified' }
-  ];
-}
-
-async function renderReport(data: NonNullable<MonnifyEnvelope['responseBody']>, tier: TechhubSlipTier | 'personal') {
-  const issuedAt = new Date();
-  const reportFields = fields(data);
-  const subtitle = 'K-Tech generated verification report';
-  if (tier === 'personal') {
-    return renderPersonalInformationSlipPdf({ title: 'NIN Slip', subtitle, fields: reportFields, issuedAt });
-  }
-  return renderIdentitySlipPdf({
-    title: 'NIN Slip', subtitle, reference: `MNV-${nanoid(10).toUpperCase()}`,
-    fields: reportFields, issuedAt, tier: tier as IdentitySlipTier
-  });
-}
-
 async function verifyNin(nin: string, tier: TechhubSlipTier | 'personal'): Promise<TechhubSlipResult> {
+  void tier;
   if (!/^\d{11}$/.test(nin)) return { ok: false, message: 'NIN must be exactly 11 digits.', raw: { validation: 'invalid_nin' } };
   const send = async (accessToken: string) => {
     const controller = new AbortController();
@@ -120,15 +94,13 @@ async function verifyNin(nin: string, tier: TechhubSlipTier | 'personal'): Promi
   }
   if (!data?.nin) return { ok: false, message: 'Monnify did not return the verified NIN record.', raw: { responseCode: body.responseCode } };
 
-  const pdfBase64 = await renderReport(data, tier);
   return {
     ok: true,
-    message: 'NIN verification completed. Your K-Tech verification report is ready.',
+    message: 'Monnify confirmed the NIN details.',
     userData: {
       nin: data.nin, firstname: data.firstName, lastname: data.lastName, dob: data.dateOfBirth,
       gender: data.gender, phoneNumber: data.phoneNumber, ninInformationMatch: data.ninInformationMatch
     },
-    pdfBase64,
     raw: { requestSuccessful: body.requestSuccessful, responseCode: body.responseCode, responseMessage: body.responseMessage, responseBody: data }
   };
 }

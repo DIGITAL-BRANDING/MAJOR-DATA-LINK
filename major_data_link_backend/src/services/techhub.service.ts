@@ -576,60 +576,23 @@ export class TechhubService {
       const shape = `identity_fields=${fieldsOk ? 'ok' : 'MISSING'}, photo=${photo ? `ok(${photoSource})` : 'MISSING'}, pdf_returned=${Boolean(pdfBase64)}, images_in_pdf=${imagesInPdf}, ` +
         `response_keys=${Object.keys(data as Record<string, unknown>).join(',')}, user_data_keys=${Object.keys(userDataRecord ?? {}).join(',')}`;
 
-      // The provider has already answered (and billed us). Whenever there is
-      // anything to hand the customer, do that rather than fail and refund:
-      //   1. identity details present -> our Personal Info slip, with the photo
-      //      if we found one and a "no photograph" box if we did not;
-      //   2. our slip could not be built -> the provider's own Regular slip PDF;
-      //   3. nothing usable at all -> only then fail (and the caller refunds).
-      if (fieldsOk) {
-        if (!photo) console.warn(`[techhub] personal info built WITHOUT a photograph (path=${path}): ${shape}`);
-        else console.info(`[techhub] personal info built from ${path}: ${shape}`);
-        try {
-          const generatedPdf = await renderPersonalInformationSlipPdf({ title: 'NIN Slip', subtitle: 'Identity details', fields, photo, issuedAt: new Date() });
-          return {
-            ok: true,
-            message: publicVerificationMessage(data.message, 'Personal information slip generated successfully'),
-            userData: previewData(fields, photo?.base64),
-            pdfBase64: generatedPdf,
-            raw: data
-          };
-        } catch (error) {
-          console.error(`[techhub] could not render the Personal Info slip (path=${path}):`, error);
-        }
-      }
+      if (!fieldsOk) return { ok: false, message: 'The provider did not return enough identity details to prepare a Personal Info slip.', raw: data };
       if (pdfBase64 || pdfUrl) {
-        console.error(`[techhub] personal info not buildable, delivering the provider's slip instead (path=${path}): ${shape}`);
+        console.info(`[techhub] forwarding the provider's original slip (path=${path}): ${shape}`);
         return {
           ok: true,
-          message: 'Your Personal Info slip could not be prepared from the provider data, so the provider\'s Regular slip is attached instead.',
+          message: publicVerificationMessage(data.message, 'Verification completed successfully'),
           userData: userDataRecord,
           pdfBase64,
           pdfUrl,
           raw: data
         };
       }
-      console.error(`[techhub] personal info failed, nothing to deliver (path=${path}): ${shape}`);
-      return { ok: false, message: 'The provider did not return enough information to prepare a Personal Info slip. Please try again later.', raw: data };
+      console.info(`[techhub] personal info adapter will use provider fields (path=${path}): ${shape}`);
+      return { ok: true, message: publicVerificationMessage(data.message, 'Verification details received'), userData: previewData(fields, photo?.base64), raw: data };
     }
 
-    let message = publicVerificationMessage(data.message, 'Verification completed successfully');
-    if (!pdfBase64 && !pdfUrl && userDataRecord) {
-      const fields = personalInfoFields(userDataRecord, body, responseRecords);
-      if (hasPersonalInfoFields(fields)) {
-        try {
-          pdfBase64 = await renderPersonalInformationSlipPdf({
-            title: options.service === 'bvn' ? 'BVN Slip' : 'NIN Slip',
-            subtitle: 'Verified identity details',
-            fields,
-            issuedAt: new Date()
-          });
-          message = 'Verification completed successfully. A report was generated from the verified provider details.';
-        } catch (error) {
-          console.error(`[techhub] could not render a report from verified identity data (path=${path}):`, error);
-        }
-      }
-    }
+    const message = publicVerificationMessage(data.message, 'Verification completed successfully');
 
     return {
       ok: true,

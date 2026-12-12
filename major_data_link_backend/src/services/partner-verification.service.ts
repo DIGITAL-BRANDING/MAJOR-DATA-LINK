@@ -17,6 +17,7 @@ import { hubbuIsConfigured, hubbuService } from './hubbu.service.js';
 import { monnifyVerificationService } from './monnify-verification.service.js';
 import { verifyPlatformService } from './verifyplatform.service.js';
 import { hkVerifyService } from './hkverify.service.js';
+import { adaptUnsupportedSlip } from './verification-slip-adapter.service.js';
 import { getVerificationFallbackOrder } from './provider-settings.service.js';
 import { submitNinValidationFV, checkNinValidationFV } from './franceverified-nin-validation-adapter.service.js';
 import { checkIpeClearanceFV, submitIpeClearanceFV } from './franceverified-ipe-adapter.service.js';
@@ -77,7 +78,13 @@ function providerProgressMessage(response: Record<string, unknown> | null) {
 async function callPartnerSlipProvider(service: string, provider: VerificationProvider, reference: string, call: () => Promise<TechhubSlipResult>): Promise<TechhubSlipResult> {
   const startedAt = Date.now();
   try {
-    const result = await call();
+    let result = await call();
+    if (result.ok) result = await adaptUnsupportedSlip(service, provider, result);
+    if (result.ok && !result.pdfBase64 && !result.pdfUrl) {
+      const message = `${provider} returned identity details without a downloadable slip.`;
+      console.info('[partner-verification] provider timing', JSON.stringify({ service, provider, reference, duration_ms: Date.now() - startedAt, outcome: 'missing_original_document' }));
+      return { ...result, ok: false, message };
+    }
     const outcome = typeof result === 'object' && result !== null && 'ok' in result
       ? ((result as { ok?: unknown }).ok === true ? 'success' : 'failed')
       : 'completed';

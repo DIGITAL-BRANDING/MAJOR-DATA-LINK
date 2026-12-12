@@ -34,6 +34,7 @@ import { hubbuService, hubbuIdempotencyKey, hubbuRequestHash } from './hubbu.ser
 import { monnifyVerificationService } from './monnify-verification.service.js';
 import { verifyPlatformService } from './verifyplatform.service.js';
 import { hkVerifyService } from './hkverify.service.js';
+import { adaptUnsupportedSlip } from './verification-slip-adapter.service.js';
 import { isProviderEnabled } from './provider-settings.service.js';
 import { getVerificationFallbackOrder } from './provider-settings.service.js';
 import { notifyUser } from './notification.service.js';
@@ -901,10 +902,11 @@ async function purchaseSlip(params: {
   let actualProvider = primaryProvider;
   const callProvider = async (provider: Exclude<VerificationProvider, 'manual'>, providerCall: () => Promise<TechhubSlipResult>): Promise<TechhubSlipResult> => {
     try {
-      return await timedVerificationCall(params.service, 'lookup', providerCall, {
+      const result = await timedVerificationCall(params.service, 'lookup', providerCall, {
         provider,
         succeeded: (response) => typeof response === 'object' && response !== null && 'ok' in response && response.ok === true
       });
+      return adaptUnsupportedSlip(params.service, provider, result);
     } catch (error) {
       // These are read-only identity lookups. A timeout or transport failure
       // from one provider should not prevent trying the next provider in the

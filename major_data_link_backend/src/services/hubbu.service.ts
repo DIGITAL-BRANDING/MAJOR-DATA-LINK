@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/error.js';
-import { renderPersonalInformationSlipPdf, type IdentitySlipField } from '../lib/render-identity-slip-pdf.js';
+import type { IdentitySlipField } from '../lib/render-identity-slip-pdf.js';
 import type { TechhubAsyncSubmitResult, TechhubSlipResult } from './techhub.service.js';
 
 // Keep synchronous identity lookups alive long enough for the provider to
@@ -316,18 +316,6 @@ async function extractSlipResult(raw: HubbuResponse, fallback: string, title: 'N
     const token = downloadToken(downloadUrl);
     if (token) base64 = await downloadPdf(token);
     if (!base64) downloadError = 'Hubbu PDF download was unavailable or failed validation';
-  }
-  if (!base64 && userData && isIdentityData(userData)) {
-    try {
-      base64 = await renderPersonalInformationSlipPdf({
-        title,
-        subtitle: 'Verified identity details',
-        fields: identityFields(userData),
-        issuedAt: new Date()
-      });
-    } catch (error) {
-      console.error('[hubbu] could not render a report from verified identity data:', error);
-    }
   }
   // Some Hubbu deployments return the verified identity payload without a
   // top-level success flag. A usable identity record is a completed result.

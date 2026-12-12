@@ -1,5 +1,5 @@
 import { env } from '../config/env.js';
-import { renderIdentitySlipPdf, renderPersonalInformationSlipPdf, type IdentitySlipField } from '../lib/render-identity-slip-pdf.js';
+import type { IdentitySlipField } from '../lib/render-identity-slip-pdf.js';
 import { ApiError } from '../middleware/error.js';
 import type { TechhubAsyncStatusResult, TechhubAsyncSubmitResult, TechhubBvnTier, TechhubSlipResult, TechhubSlipTier } from './techhub.service.js';
 
@@ -152,15 +152,8 @@ async function lookup(path: string, payload: Record<string, string>, options: {
     { label: 'Address', value: findText(identity, 'address', 'residence_AdressLine1', 'residence_address') }
   ].filter((field) => field.value !== undefined);
 
-  let renderedPdf = pdfBase64;
   const publicFields = Object.fromEntries(fields.filter((field): field is IdentitySlipField & { value: string } => Boolean(field.value)).map((field) => [field.label, field.value]));
-  const photo = findText(identity, 'photo', 'image');
-  if (!renderedPdf && !pdfUrl) {
-    renderedPdf = options.personalInfo
-      ? await renderPersonalInformationSlipPdf({ title: options.title, subtitle: options.subtitle, fields, photo: photo ? { base64: photo, format: 'jpeg' } : undefined, issuedAt: new Date(), tier: options.tier })
-      : await renderIdentitySlipPdf({ title: options.title, subtitle: options.subtitle, reference: findText(identity, 'trackingId', 'tracking_id') ?? options.reference, fields, photo: photo ? { base64: photo, format: 'jpeg' } : undefined, issuedAt: new Date(), tier: options.tier });
-  }
-  return { ok: true, message, userData: publicFields, pdfBase64: renderedPdf?.replace(/^data:application\/pdf;base64,/i, ''), pdfUrl, raw };
+  return { ok: true, message, userData: publicFields, pdfBase64: pdfBase64?.replace(/^data:application\/pdf;base64,/i, ''), pdfUrl, raw };
 }
 
 async function ticketRequest(path: string, payload: Record<string, string>) {

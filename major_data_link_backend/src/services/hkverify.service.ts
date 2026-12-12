@@ -1,5 +1,5 @@
 import { env } from '../config/env.js';
-import { renderIdentitySlipPdf, type IdentitySlipField, type IdentitySlipTier } from '../lib/render-identity-slip-pdf.js';
+import { findVerificationSlipArtifact } from '../lib/verification-slip.js';
 import type {
   TechhubAsyncStatusResult,
   TechhubAsyncSubmitResult,
@@ -61,48 +61,35 @@ async function post(path: string, fields: Record<string, string>) {
 function normalizedSlipData(raw: unknown, kind: 'nin' | 'bvn', identifier: string) {
   const data = asObject(asObject(raw)?.data) ?? {};
   const get = (...keys: string[]) => firstString(data, ...keys);
-  const fields: IdentitySlipField[] = kind === 'nin' ? [
-    { label: 'NIN', value: get('nin') ?? identifier },
-    { label: 'First Name', value: get('firstname', 'first_name', 'firstName') },
-    { label: 'Middle Name', value: get('middlename', 'middle_name', 'middleName') },
-    { label: 'Surname', value: get('surname', 'lastname', 'last_name') },
-    { label: 'Gender', value: get('gender') },
-    { label: 'Date of Birth', value: get('birthdate', 'date_of_birth', 'dateOfBirth') },
-    { label: 'Phone Number', value: get('telephoneno', 'phone', 'phone_number', 'phoneNumber') },
-    { label: 'Address', value: get('residence_address', 'address') }
-  ] : [
-    { label: 'BVN', value: get('bvn') ?? identifier },
-    { label: 'First Name', value: get('firstName', 'firstname', 'first_name') },
-    { label: 'Middle Name', value: get('middleName', 'middlename', 'middle_name') },
-    { label: 'Last Name', value: get('lastName', 'lastname', 'last_name', 'surname') },
-    { label: 'Date of Birth', value: get('dateOfBirth', 'date_of_birth', 'birthdate') },
-    { label: 'Phone Number', value: get('phoneNumber1', 'phone_number', 'phone') },
-    { label: 'Gender', value: get('gender') },
-    { label: 'Enrollment Bank', value: get('enrollmentBank', 'enrollment_bank') }
-  ];
-  const userData = Object.fromEntries(fields.filter((field) => field.value).map((field) => [field.label, field.value!])) as Record<string, string>;
+  const userData = kind === 'nin' ? {
+    NIN: get('nin') ?? identifier,
+    first_name: get('firstname', 'first_name', 'firstName'), middle_name: get('middlename', 'middle_name', 'middleName'),
+    surname: get('surname', 'lastname', 'last_name'), gender: get('gender'), date_of_birth: get('birthdate', 'date_of_birth', 'dateOfBirth'),
+    phone_number: get('telephoneno', 'phone', 'phone_number', 'phoneNumber'), address: get('residence_address', 'address')
+  } : {
+    BVN: get('bvn') ?? identifier, first_name: get('firstName', 'firstname', 'first_name'),
+    middle_name: get('middleName', 'middlename', 'middle_name'), last_name: get('lastName', 'lastname', 'last_name', 'surname'),
+    date_of_birth: get('dateOfBirth', 'date_of_birth', 'birthdate'), phone_number: get('phoneNumber1', 'phone_number', 'phone'),
+    gender: get('gender'), enrollment_bank: get('enrollmentBank', 'enrollment_bank')
+  };
+  const cleanedUserData = Object.fromEntries(Object.entries(userData).filter(([, value]) => typeof value === 'string')) as Record<string, string>;
   const photoValue = get('photo', 'base64Image', 'base64_image', 'image');
   const photo = image(photoValue);
-  if (photo) userData.photo = photo.base64;
-  return { data, fields, userData, photo };
+  if (photo) cleanedUserData.photo = photo.base64;
+  return { data, userData: cleanedUserData };
 }
 
-async function slip(path: string, kind: 'nin' | 'bvn', tier: IdentitySlipTier, identifierName: 'nin' | 'bvn', identifier: string): Promise<TechhubSlipResult> {
+async function slip(path: string, kind: 'nin' | 'bvn', identifierName: 'nin' | 'bvn', identifier: string): Promise<TechhubSlipResult> {
   const { response, body } = await post(path, { [identifierName]: identifier });
-  const success = body.success === true;
+  // HK's API uses `success: true` for its documented response, while some
+  // deployed versions wrap the same successful response as `status: success`.
+  const success = body.success === true || (typeof body.status === 'string' && body.status.toLowerCase() === 'success');
   if (!response.ok || !success) return { ok: false, message: messageOf(body, `HK Verify could not complete the ${kind.toUpperCase()} lookup.`), raw: body };
   const normalized = normalizedSlipData(body, kind, identifier);
-  const pdfBase64 = await renderIdentitySlipPdf({
-    title: kind === 'nin' ? 'NIN Slip' : 'BVN Slip',
-    subtitle: `${kind.toUpperCase()} verification report`,
-    reference: typeof body.transaction_id === 'string' ? body.transaction_id : `${kind.toUpperCase()}-${Date.now()}`,
-    fields: normalized.fields,
-    photo: normalized.photo,
-    issuedAt: new Date(),
-    tier
-  });
+  const artifact = findVerificationSlipArtifact(body);
+  if (!artifact.pdfBase64 && !artifact.pdfUrl) return { ok: false, message: 'HK Verify returned identity data without an original downloadable slip.', raw: body };
   return { ok: true, message: messageOf(body, 'Verification completed successfully.'), userData: normalized.userData,
-    pdfBase64, raw: body };
+    ...artifact, raw: body };
 }
 
 function ticket(body: ApiObject, ...keys: string[]) {
@@ -141,11 +128,10 @@ const VALIDATION_TYPES: Record<string, string> = {
 export const hkVerifyService = {
   isConfigured: () => Boolean(env.HKVERIFY_API_KEY),
   async ninByNin(nin: string, tier: TechhubSlipTier | 'basic'): Promise<TechhubSlipResult> {
-    const layout = tier === 'vnin' ? 'vnin' : tier === 'premium' ? 'premium' : tier === 'standard' ? 'standard' : 'regular';
-    return slip(NIN_PATH[tier], 'nin', layout, 'nin', nin);
+    return slip(NIN_PATH[tier], 'nin', 'nin', nin);
   },
   async bvnSlip(bvn: string, tier: TechhubBvnTier): Promise<TechhubSlipResult> {
-    return slip(`bvn_${tier}_slip.php`, 'bvn', tier, 'bvn', bvn);
+    return slip(`bvn_${tier}_slip.php`, 'bvn', 'bvn', bvn);
   },
   async submitIpe(trackingId: string): Promise<TechhubAsyncSubmitResult> {
     const { response, body } = await post('ipe.php', { trackingID: trackingId });
