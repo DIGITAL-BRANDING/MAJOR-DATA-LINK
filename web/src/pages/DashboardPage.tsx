@@ -214,27 +214,6 @@ export default function DashboardPage() {
         Hi, {user?.full_name?.split(' ')[0]}
       </h1>
 
-      <section aria-label="Device and services overview" className="mt-4 grid grid-cols-2 gap-3">
-        <div className="flex min-h-[86px] items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
-            {battery?.charging ? <BatteryCharging size={20} /> : <Battery size={20} />}
-          </span>
-          <div className="min-w-0">
-            <p className="font-body text-[11px] font-semibold uppercase tracking-wide text-slate-500">Device battery</p>
-            <p className="font-display text-lg font-bold text-ink-900">
-              {battery ? `${battery.level}%${battery.charging ? ' · Charging' : ''}` : batterySupported === false ? 'Unavailable' : 'Checking…'}
-            </p>
-          </div>
-        </div>
-        <div className="flex min-h-[86px] items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700"><History size={20} /></span>
-          <div className="min-w-0">
-            <p className="font-body text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total active services</p>
-            <p className="font-display text-lg font-bold text-ink-900">{totalActiveServices}</p>
-          </div>
-        </div>
-      </section>
-
       {/* Balance card */}
       <div
         className="relative mt-5 overflow-hidden rounded-3xl bg-[#09295f] bg-gradient-to-br from-[#09295f] via-[#0a397e] to-[#061d47] p-5 text-white shadow-xl shadow-blue-950/25 sm:p-6"
@@ -331,6 +310,27 @@ export default function DashboardPage() {
               )}
             </div>
           )}
+
+          <section aria-label="Device and services overview" className="mt-4 grid grid-cols-2 overflow-hidden rounded-2xl border border-white/15 bg-white/[0.07]">
+            <div className="flex min-w-0 items-center gap-2.5 px-3 py-3 sm:gap-3 sm:px-4">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-emerald-200">
+                {battery?.charging ? <BatteryCharging size={18} /> : <Battery size={18} />}
+              </span>
+              <div className="min-w-0">
+                <p className="truncate font-body text-[10px] font-semibold uppercase tracking-wide text-blue-100/70 sm:text-[11px]">Device battery</p>
+                <p className="truncate font-display text-sm font-bold text-white sm:text-base">
+                  {battery ? `${battery.level}%${battery.charging ? ' · Charging' : ''}` : batterySupported === false ? 'Unavailable' : 'Checking…'}
+                </p>
+              </div>
+            </div>
+            <div className="flex min-w-0 items-center gap-2.5 border-l border-white/15 px-3 py-3 sm:gap-3 sm:px-4">
+              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/10 text-blue-100"><History size={18} /></span>
+              <div className="min-w-0">
+                <p className="truncate font-body text-[10px] font-semibold uppercase tracking-wide text-blue-100/70 sm:text-[11px]">Active services</p>
+                <p className="font-display text-sm font-bold text-white sm:text-base">{totalActiveServices} available</p>
+              </div>
+            </div>
+          </section>
 
           <Link
             to="/fund-wallet"
