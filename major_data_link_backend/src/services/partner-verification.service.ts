@@ -37,11 +37,11 @@ type PartnerSlipResult = {
 export type PartnerAsyncSubmitResult = { reference: string; ticketId: string; balanceAfter: number; status: 'pending' };
 export type PartnerAsyncStatusResult = { reference: string; ticketId: string; status: 'pending' | 'success' | 'failed'; response: Record<string, unknown> | null };
 
-function canTryNextVerificationProvider(result: { ok?: boolean; pending?: boolean; message?: string }, fallbackOnPending = false) {
+function canTryNextVerificationProvider(result: { ok?: boolean; pending?: boolean; stopFallback?: boolean; message?: string }, fallbackOnPending = false) {
   // Any definitive rejection/error response may proceed to the next provider.
   // Pending results proceed only for configured read-only lookups, where the
   // caller explicitly accepts checking another source while this one resolves.
-  return result.ok !== true && (fallbackOnPending || result.pending !== true);
+  return result.ok !== true && result.stopFallback !== true && (fallbackOnPending || result.pending !== true);
 }
 
 const FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS = 5 * 60_000;
@@ -507,8 +507,17 @@ export async function purchasePartnerSlip(params: {
   if (!provider.ok) {
     if (provider.pending) {
       const message = provider.message || 'The provider has not confirmed this verification yet.';
+      if (provider.stopFallback) {
+        const current = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: debit.transaction.id } });
+        await prisma.partnerTransaction.update({ where: { id: current.id }, data: { metadata: {
+          ...((current.metadata as Record<string, unknown> | null) ?? {}), provider_outcome: 'success_missing_document',
+          ...(provider.providerRef ? { provider_reference: provider.providerRef } : {})
+        } as Prisma.InputJsonValue } });
+      }
       const reversed = await reversePartnerPurchase(debit.transaction.id, message);
-      return { status: false, message: 'This provider requires delayed processing, which is not supported for instant verification slips. Your payment has been refunded.', reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
+      return { status: false, message: provider.stopFallback
+        ? 'The provider confirmed the verification but did not return the slip. Your payment has been refunded and we will review the provider result. The system stopped without charging another provider.'
+        : 'This provider requires delayed processing, which is not supported for instant verification slips. Your payment has been refunded.', reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
     }
     const reversed = await reversePartnerPurchase(debit.transaction.id, provider.message);
     return { status: false, message: provider.message, reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };

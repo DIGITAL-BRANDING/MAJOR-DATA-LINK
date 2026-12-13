@@ -624,6 +624,7 @@ async function failSlipAndRefund(params: {
   userId: string;
   provider: VerificationProvider;
   message: string;
+  providerRef?: string;
   metadata?: Record<string, unknown> | null;
   raw?: unknown;
 }) {
@@ -635,6 +636,7 @@ async function failSlipAndRefund(params: {
       metadata: {
         ...(params.metadata ?? {}),
         provider_outcome: 'failed',
+        ...(params.providerRef ? { provider_reference: params.providerRef } : {}),
         fulfillment: { state: 'failed', message: params.message, raw: params.raw ?? null, recordedAt: new Date().toISOString() }
       } as Prisma.InputJsonValue
     }
@@ -921,8 +923,8 @@ async function purchaseSlip(params: {
   // A provider's explicit failure is a definitive response, so try the next
   // configured provider regardless of the failure message. A pending result
   // is different: the upstream may still complete it, so never duplicate it.
-  const canFallback = (response: { ok?: boolean; pending?: boolean }) =>
-    response.ok !== true && (params.fallbackOnPending === true || response.pending !== true);
+  const canFallback = (response: { ok?: boolean; pending?: boolean; stopFallback?: boolean }) =>
+    response.ok !== true && response.stopFallback !== true && (params.fallbackOnPending === true || response.pending !== true);
   let canTryFallback = canFallback(result);
   const fallbackProviders = providerPriority.filter((provider) => provider !== primaryProvider
     && Boolean(params.retryNoRecordWith?.[provider] || providerCalls[provider]) && enabledProviders.has(provider));
@@ -942,7 +944,7 @@ async function purchaseSlip(params: {
 
   if (result.pending) {
     const message = 'The provider did not return an immediate result. Your payment has been refunded; please try again later.';
-    const balanceAfterKobo = await failSlipAndRefund({ transactionId: debit.transaction.id, userId: params.userId, provider: actualProvider, message, metadata: debit.transaction.metadata as Record<string, unknown> | null, raw: result.raw });
+    const balanceAfterKobo = await failSlipAndRefund({ transactionId: debit.transaction.id, userId: params.userId, provider: actualProvider, providerRef: result.providerRef, message, metadata: debit.transaction.metadata as Record<string, unknown> | null, raw: result.raw });
     return {
       status: false,
       pending: false,

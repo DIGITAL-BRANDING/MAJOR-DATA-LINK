@@ -1,5 +1,6 @@
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/error.js';
+import { findVerificationSlipArtifact } from '../lib/verification-slip.js';
 import type { TechhubAsyncStatusResult, TechhubAsyncSubmitResult, TechhubSlipResult } from './techhub.service.js';
 
 const ROOT = 'https://verifyplatform.com/api/verification';
@@ -29,9 +30,28 @@ export class VerifyPlatformService {
 
   private async slip(path: string, payload: RecordValue): Promise<TechhubSlipResult> {
     const { body, raw } = await this.post(path, payload);
-    const data = record(body.user_data ?? record(body.data).user_data ?? body.data);
-    const ok = body.status === 'success' || body.success === true || body.response_code === '00';
-    return { ok, message: text(body.message) ?? (ok ? 'Verification completed' : 'No matching record found'), userData: data, pdfBase64: text(body.pdf_base64) ?? text(record(body.data).pdf_base64), providerRef: text(body.transaction_id), raw };
+    const responseData = record(body.data);
+    const data = record(body.user_data ?? responseData.user_data ?? responseData.data ?? responseData);
+    const responseCode = text(body.response_code ?? responseData.response_code);
+    const status = text(body.status ?? responseData.status)?.toLowerCase();
+    const ok = status === 'success' || body.success === true || responseCode === '00';
+    const artifact = findVerificationSlipArtifact(raw);
+    const pdfBase64 = artifact.pdfBase64?.replace(/^data:application\/pdf;base64,/i, '').replace(/\s/g, '');
+    if (ok && !pdfBase64 && !artifact.pdfUrl) {
+      // Keep values (NIN, identity fields, API key and any photo) out of logs.
+      const layers = [body, responseData, record(responseData.data), record(responseData.result), record(body.result), record(body.response)];
+      const documentKeys = [...new Set(layers.flatMap((layer) => Object.keys(layer).filter((key) => /pdf|slip|document|download|file/i.test(key))))];
+      console.warn('[verifyplatform] confirmed slip lookup without a recognized document', JSON.stringify({ endpoint: path, status, responseCode, topLevelKeys: Object.keys(body), dataKeys: Object.keys(responseData), documentKeys }));
+    }
+    return {
+      ok,
+      message: text(body.message ?? responseData.message) ?? (ok ? 'Verification completed' : 'No matching record found'),
+      userData: data,
+      pdfBase64,
+      pdfUrl: artifact.pdfUrl,
+      providerRef: text(body.transaction_id ?? responseData.transaction_id ?? body.reference ?? responseData.reference),
+      raw
+    };
   }
 
   ninByNin(nin: string, tier: 'premium'|'standard'|'regular'|'vnin'|'basic') {

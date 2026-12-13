@@ -89,6 +89,8 @@ export type TechhubSlipResult = {
   /** True only when the provider is still processing; callers retain the
    * debit only when providerRef contains a provider-issued ticket ID. */
   pending?: boolean;
+  /** The provider charged/confirmed success but omitted the expected document; never retry another paid provider. */
+  stopFallback?: boolean;
   message: string;
   userData?: Record<string, unknown>;
   pdfBase64?: string;

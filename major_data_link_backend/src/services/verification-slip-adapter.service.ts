@@ -14,7 +14,18 @@ export async function adaptUnsupportedSlip(service: string, provider: string, re
   if (!personal && !basic) {
     return result.pdfBase64 || result.pdfUrl
       ? result
-      : { ...result, ok: false, pending: false, message: `${provider} did not return its original downloadable slip.` };
+      : {
+          ...result,
+          ok: false,
+          // The provider reported success and may already have charged us.
+          // Stop fallback here to avoid paying a second provider for the same
+          // lookup; the caller refunds the customer and logs the provider ref.
+          pending: result.ok === true,
+          stopFallback: result.ok === true,
+          message: result.ok === true
+            ? `${provider} confirmed the verification but the original slip was not returned. The request has been stopped to prevent a second provider charge; support will review the provider result.`
+            : `${provider} did not return its original downloadable slip.`
+        };
   }
   // These providers have native Basic endpoints. Keep their PDFs untouched.
   if (basic && (provider === 'hkverify' || provider === 'verifyplatform') && (result.pdfBase64 || result.pdfUrl)) return result;
