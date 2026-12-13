@@ -3,6 +3,8 @@ import { Link } from 'react-router-dom';
 import {
   ArrowRight,
   ArrowLeftRight,
+  Battery,
+  BatteryCharging,
   Check,
   Code2,
   Copy,
@@ -66,6 +68,8 @@ export default function DashboardPage() {
   // until proven otherwise, so a slow/failed request never falsely marks
   // working services as down.
   const [inactiveServiceKeys, setInactiveServiceKeys] = useState<Set<string> | null>(null);
+  const [battery, setBattery] = useState<{ level: number; charging: boolean } | null>(null);
+  const [batterySupported, setBatterySupported] = useState<boolean | null>(null);
 
   // Last balance we showed, so a top-up can be announced when it lands.
   const lastBalance = useRef<number | null>(null);
@@ -134,6 +138,36 @@ export default function DashboardPage() {
       .catch(() => {});
   }, []);
 
+  // Battery Status API is available only in some browsers. Read it locally on
+  // this device; never send battery state to the server.
+  useEffect(() => {
+    type BatteryManagerLike = EventTarget & { level: number; charging: boolean };
+    type NavigatorWithBattery = Navigator & { getBattery?: () => Promise<BatteryManagerLike> };
+    let disposed = false;
+    let manager: BatteryManagerLike | undefined;
+    const update = () => {
+      if (!disposed && manager) setBattery({ level: Math.round(manager.level * 100), charging: manager.charging });
+    };
+    const getBattery = (navigator as NavigatorWithBattery).getBattery;
+    if (typeof getBattery !== 'function') {
+      setBatterySupported(false);
+      return;
+    }
+    getBattery.call(navigator).then((result) => {
+      if (disposed) return;
+      manager = result;
+      setBatterySupported(true);
+      update();
+      manager.addEventListener('levelchange', update);
+      manager.addEventListener('chargingchange', update);
+    }).catch(() => { if (!disposed) setBatterySupported(false); });
+    return () => {
+      disposed = true;
+      manager?.removeEventListener('levelchange', update);
+      manager?.removeEventListener('chargingchange', update);
+    };
+  }, []);
+
   function toggleBalanceHidden() {
     setBalanceHidden((hidden) => {
       try { localStorage.setItem(BALANCE_HIDDEN_KEY, hidden ? '0' : '1'); } catch { /* private mode: just don't remember it */ }
@@ -168,6 +202,10 @@ export default function DashboardPage() {
       const bIndex = order.indexOf(b.label);
       return (aIndex === -1 ? order.length : aIndex) - (bIndex === -1 ? order.length : bIndex);
     });
+  const totalActiveServices = dashboardServices.reduce((total, service) => {
+    if (service.hub) return total + activeServiceCount(service.hub, inactiveServiceKeys);
+    return total + (service.implemented && !isServiceInactive(service.statusKey, inactiveServiceKeys) ? 1 : 0);
+  }, 0);
 
   return (
     <AppShell>
@@ -175,6 +213,27 @@ export default function DashboardPage() {
       <h1 className="font-display text-2xl font-bold text-ink-900">
         Hi, {user?.full_name?.split(' ')[0]}
       </h1>
+
+      <section aria-label="Device and services overview" className="mt-4 grid grid-cols-2 gap-3">
+        <div className="flex min-h-[86px] items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-50 text-emerald-700">
+            {battery?.charging ? <BatteryCharging size={20} /> : <Battery size={20} />}
+          </span>
+          <div className="min-w-0">
+            <p className="font-body text-[11px] font-semibold uppercase tracking-wide text-slate-500">Device battery</p>
+            <p className="font-display text-lg font-bold text-ink-900">
+              {battery ? `${battery.level}%${battery.charging ? ' · Charging' : ''}` : batterySupported === false ? 'Unavailable' : 'Checking…'}
+            </p>
+          </div>
+        </div>
+        <div className="flex min-h-[86px] items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-50 text-blue-700"><History size={20} /></span>
+          <div className="min-w-0">
+            <p className="font-body text-[11px] font-semibold uppercase tracking-wide text-slate-500">Total active services</p>
+            <p className="font-display text-lg font-bold text-ink-900">{totalActiveServices}</p>
+          </div>
+        </div>
+      </section>
 
       {/* Balance card */}
       <div
