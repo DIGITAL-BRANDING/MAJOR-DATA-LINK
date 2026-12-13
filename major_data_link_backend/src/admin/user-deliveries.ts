@@ -3,7 +3,6 @@ import type { Request, Router } from 'express';
 import { prisma } from '../lib/prisma.js';
 import { createUserDelivery } from '../services/user-delivery.service.js';
 import { createManualResultSlip } from '../services/manual-result-slip.service.js';
-import { notifyUser } from '../services/notification.service.js';
 import { sendAdminEmail } from '../lib/email.js';
 import { logAdminAction } from './audit.js';
 import type { AdminSessionUser } from './auth.js';
@@ -33,8 +32,13 @@ export function registerUserDeliveryRoutes(router: Router) {
     const bytes = filePath ? await readFile(filePath) : await createManualResultSlip({ title, reference: reference ?? 'Not provided', message: description, status: slipStatus });
     const mime = filePath ? file?.mimetype ?? file?.type ?? 'application/octet-stream' : 'application/pdf';
     const fileName = filePath ? file?.originalFilename ?? file?.name ?? 'delivery' : `result-${(reference ?? 'message').replace(/[^a-zA-Z0-9_-]/g, '-')}.pdf`;
-    const delivery = await createUserDelivery({ userId: user.id, adminId: admin.id, title, description: description || undefined, reference, fileName, mimeType: mime, base64: bytes.toString('base64') });
-    await notifyUser({ userId: user.id, type: 'SYSTEM', title: delivery.title, body: 'A result has been delivered. Open My Deliveries to read or download it.', data: { deliveryId: delivery.id, delivery_id: delivery.id, reference }, showAsPopup: true });
+    let delivery: Awaited<ReturnType<typeof createUserDelivery>>;
+    try {
+      delivery = await createUserDelivery({ userId: user.id, adminId: admin.id, title, description: description || undefined, reference, fileName, mimeType: mime, base64: bytes.toString('base64') });
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not store this delivery. Check the file and try again.';
+      return res.status(400).type('text').send(message);
+    }
     const emailSubject = slipStatus === 'FAILED' ? `Request result: ${title} (failed)` : slipStatus === 'INFORMATION' ? `Request update: ${title}` : `Your result is ready: ${title}`;
     const email = await sendAdminEmail({ recipients: [user.email], subject: emailSubject, message: `Hello ${user.fullName},\n\n${resultText}${reference ? `\n\nReference: ${reference}` : ''}\n\nYour result is attached and is also available in My Deliveries.`, attachments: [{ filename: fileName, content: bytes, contentType: mime }] });
     if (!email.sent) console.error('[user-deliveries] result email failed', delivery.id, email.error);

@@ -58,7 +58,7 @@ async function completeRequest(transaction: ManualTransaction, admin: AdminSessi
   });
   const deliveryFileName = filePath ? file?.originalFilename ?? file?.name ?? 'service-result' : `result-${transaction.reference}.pdf`;
   const deliveryMime = filePath ? file?.mimetype ?? file?.type ?? 'application/octet-stream' : 'application/pdf';
-  const delivery = await createUserDelivery({ userId: transaction.userId, adminId: admin.id, title: serviceTitle, description: note || `Your request is complete. Reference: ${transaction.reference}`, fileName: deliveryFileName, mimeType: deliveryMime, base64: deliveryBytes.toString('base64'), reference: transaction.reference });
+  const delivery = await createUserDelivery({ userId: transaction.userId, adminId: admin.id, title: serviceTitle, description: note || `Your request is complete. Reference: ${transaction.reference}`, fileName: deliveryFileName, mimeType: deliveryMime, base64: deliveryBytes.toString('base64'), reference: transaction.reference, sendNotification: false });
   const deliveryId = delivery.id;
   await prisma.$transaction(async (tx) => {
     await tx.transaction.update({ where: { id: transaction.id }, data: { status: TransactionStatus.SUCCESS, metadata: { ...metadata, pii: mergeSealedPII(metadata.pii, { ...(note ? { admin_note: note } : {}), ...(deliveryId ? { delivery_id: deliveryId } : {}) }) } as Prisma.InputJsonValue } });

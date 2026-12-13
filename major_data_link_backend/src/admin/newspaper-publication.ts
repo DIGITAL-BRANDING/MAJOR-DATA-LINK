@@ -262,7 +262,8 @@ export function registerNewspaperPublicationRoutes(router: Router) {
         fileName,
         mimeType: mime,
         base64: bytes.toString('base64'),
-        reference: transaction.reference
+        reference: transaction.reference,
+        sendNotification: false
       });
 
       await prisma.transaction.update({ where: { id: transaction.id }, data: { status: TransactionStatus.SUCCESS } });
