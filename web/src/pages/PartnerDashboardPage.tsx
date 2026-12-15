@@ -50,8 +50,8 @@ import {
 // re-read here, so this page gets the same same-origin-mismatch protection
 // as the rest of the app - see resolveApiBase() in lib/api.ts.
 const PORTAL_BASE = `${API_BASE}/api/partner-portal`;
-const ACCESS_KEY = 'mdl_partner_portal_access_token';
-const REFRESH_KEY = 'mdl_partner_portal_refresh_token';
+let partnerAccessToken: string | null = null;
+let partnerRefreshInFlight: Promise<boolean> | null = null;
 
 type Partner = {
   id: string;
@@ -156,15 +156,39 @@ type PartnerActivity = {
 type ExactTransfer = { amount: number; reference: string; account_number: string; bank_name: string | null; expires_at: string | null };
 
 function getTokens() {
-  return { access: sessionStorage.getItem(ACCESS_KEY), refresh: sessionStorage.getItem(REFRESH_KEY) };
+  return { access: partnerAccessToken };
 }
-function setTokens(access: string, refresh: string) {
-  sessionStorage.setItem(ACCESS_KEY, access);
-  sessionStorage.setItem(REFRESH_KEY, refresh);
+function setTokens(access: string) {
+  partnerAccessToken = access;
+  // Remove credentials left by older portal builds during migration.
+  sessionStorage.removeItem('mdl_partner_portal_access_token');
+  sessionStorage.removeItem('mdl_partner_portal_refresh_token');
 }
 function clearTokens() {
-  sessionStorage.removeItem(ACCESS_KEY);
-  sessionStorage.removeItem(REFRESH_KEY);
+  partnerAccessToken = null;
+  sessionStorage.removeItem('mdl_partner_portal_access_token');
+  sessionStorage.removeItem('mdl_partner_portal_refresh_token');
+}
+
+async function refreshPartnerAccessToken() {
+  if (partnerRefreshInFlight) return partnerRefreshInFlight;
+  partnerRefreshInFlight = (async () => {
+    try {
+      const response = await fetch(`${PORTAL_BASE}/refresh`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Client-Channel': 'partner-web' },
+        credentials: 'include',
+        body: '{}'
+      });
+      const payload = await response.json().catch(() => null);
+      if (!response.ok || !payload?.data?.access_token) return false;
+      setTokens(payload.data.access_token);
+      return true;
+    } catch {
+      return false;
+    }
+  })().finally(() => { partnerRefreshInFlight = null; });
+  return partnerRefreshInFlight;
 }
 
 /** Attaches the portal session token and retries once after a silent refresh on a 401 - after that, the caller is logged out. */
@@ -173,27 +197,15 @@ async function portalFetch<T>(path: string, options: { method?: string; body?: u
   const { access } = getTokens();
   const res = await fetch(`${PORTAL_BASE}${path}`, {
     method,
-    headers: { 'Content-Type': 'application/json', ...(access ? { Authorization: `Bearer ${access}` } : {}) },
+    headers: { 'Content-Type': 'application/json', 'X-Client-Channel': 'partner-web', ...(access ? { Authorization: `Bearer ${access}` } : {}) },
+    credentials: 'include',
     body: body === undefined ? undefined : JSON.stringify(body)
   });
   const payload = await res.json().catch(() => null);
 
-  if (res.status === 401 && !isRetry) {
-    const { refresh } = getTokens();
-    if (refresh) {
-      try {
-        const refreshed = await fetch(`${PORTAL_BASE}/refresh`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ refresh_token: refresh })
-        }).then((r) => r.json());
-        if (refreshed?.status) {
-          setTokens(refreshed.data.access_token, refreshed.data.refresh_token);
-          return portalFetch<T>(path, options, true);
-        }
-      } catch {
-        // fall through to the logout below
-      }
+  if (res.status === 401 && !isRetry && path !== '/login') {
+    if (await refreshPartnerAccessToken()) {
+      return portalFetch<T>(path, options, true);
     }
     clearTokens();
     throw new Error('SESSION_EXPIRED');
@@ -532,11 +544,8 @@ export default function PartnerDashboardPage() {
   }
 
   useEffect(() => {
-    const { access } = getTokens();
-    if (!access) {
-      setCheckedSession(true);
-      return;
-    }
+    // Refresh through the HttpOnly cookie so the portal can restore a session
+    // without persisting bearer credentials in browser storage.
     loadEverything()
       .catch(() => setPartner(null))
       .finally(() => setCheckedSession(true));
@@ -568,13 +577,14 @@ export default function PartnerDashboardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [partner, transactions, search, statusFilter, typeFilter, fromDate, toDate, transactionPage, transactionPageSize]);
 
-  function onAuthSuccess(data: { access_token: string; refresh_token: string; partner: Partner }) {
-    setTokens(data.access_token, data.refresh_token);
+  function onAuthSuccess(data: { access_token: string; partner: Partner }) {
+    setTokens(data.access_token);
     setPartner(data.partner);
     void loadEverything();
   }
 
   function logout() {
+    void portalFetch('/logout', { method: 'POST', body: {} }).catch(() => {});
     void removeWebPushSubscription();
     clearTokens();
     setPartner(null);
@@ -1292,7 +1302,7 @@ function CallsOverviewChart({ data }: { data: CallsOverviewPoint[] }) {
 
 // ── Login / Register ──────────────────────────────────────────────────
 
-function AuthGate({ onSuccess }: { onSuccess: (data: { access_token: string; refresh_token: string; partner: Partner }) => void }) {
+function AuthGate({ onSuccess }: { onSuccess: (data: { access_token: string; partner: Partner }) => void }) {
   const { t } = useTranslation();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -1305,7 +1315,7 @@ function AuthGate({ onSuccess }: { onSuccess: (data: { access_token: string; ref
     setBusy(true);
     setError('');
     try {
-      const result = await portalFetch<{ data: { access_token: string; refresh_token: string; partner: Partner } }>('/login', {
+      const result = await portalFetch<{ data: { access_token: string; partner: Partner } }>('/login', {
         method: 'POST',
         body: { email, password }
       });

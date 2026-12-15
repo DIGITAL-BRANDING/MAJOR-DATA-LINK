@@ -395,7 +395,7 @@ function renderPage(admin: AdminSessionUser) {
       var badge = unread ? '<span class="badge">' + row.unread_by_admin + '</span>' : '';
       var tag = row.owner_type === 'PARTNER' ? '<span class="tag">PARTNER</span>' : '';
       var av = '<div class="avatar' + (row.owner_type === 'PARTNER' ? ' partner' : '') + '">' + escapeHtml(initials(row.owner_name)) + '</div>';
-      return '<div class="queue-item' + active + '" data-id="' + row.id + '">' + av +
+      return '<div class="queue-item' + active + '" data-id="' + escapeHtml(row.id) + '">' + av +
         '<div class="qbody">' +
           '<div class="qtop"><span class="qname">' + tag + escapeHtml(row.owner_name) + '</span><span class="qtime' + (unread ? ' unread' : '') + '">' + shortTime(row.last_message_at) + '</span></div>' +
           '<div class="qbottom"><span class="preview">' + escapeHtml(row.last_message_preview || '') + '</span>' + badge + '</div>' +
@@ -483,7 +483,12 @@ function renderPage(admin: AdminSessionUser) {
   document.getElementById('reply-x').addEventListener('click', clearReply);
 
   function jumpTo(id) {
-    var el = messagesEl.querySelector('[data-id="' + id + '"]');
+    // Do not interpolate IDs into a CSS selector. IDs currently come from
+    // server-generated records, but treating them as selector syntax creates
+    // an avoidable injection and selector-breaking edge case.
+    var el = Array.prototype.find.call(messagesEl.querySelectorAll('[data-id]'), function (candidate) {
+      return candidate.getAttribute('data-id') === String(id);
+    });
     if (!el) return;
     el.scrollIntoView({ block: 'center', behavior: 'smooth' });
     el.classList.remove('flash');

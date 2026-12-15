@@ -6,8 +6,6 @@ import { API_BASE } from '../lib/api';
 import { ArrowLeft, ArrowRight, Building2, CheckCircle2, Code2, KeyRound, LoaderCircle, Mail, Phone, ShieldCheck } from 'lucide-react';
 
 const PORTAL_BASE = `${API_BASE}/api/partner-portal`;
-const ACCESS_KEY = 'mdl_partner_portal_access_token';
-const REFRESH_KEY = 'mdl_partner_portal_refresh_token';
 
 type RegistrationForm = {
   businessName: string;
@@ -90,7 +88,8 @@ export default function EnterpriseRegistrationPage() {
     try {
       const response = await fetch(`${PORTAL_BASE}/register`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', 'X-Client-Channel': 'partner-web' },
+        credentials: 'include',
         body: JSON.stringify({
           business_name: form.businessName.trim(),
           contact_name: form.contactName.trim(),
@@ -110,8 +109,6 @@ export default function EnterpriseRegistrationPage() {
       });
       const payload = await response.json().catch(() => null);
       if (!response.ok || !payload?.status) throw new Error(payload?.message ?? t('partnerPortal.auth.genericError'));
-      sessionStorage.setItem(ACCESS_KEY, payload.data.access_token);
-      sessionStorage.setItem(REFRESH_KEY, payload.data.refresh_token);
       navigate('/partner-dashboard?view=overview', { replace: true });
     } catch (submissionError) {
       setError(submissionError instanceof Error ? submissionError.message : t('partnerPortal.auth.genericError'));

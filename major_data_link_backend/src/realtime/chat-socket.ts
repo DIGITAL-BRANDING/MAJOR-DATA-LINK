@@ -460,7 +460,10 @@ export function attachChatSocket(httpServer: HttpServer) {
       const cookie = req.headers.cookie ?? '';
       if (!cookie.includes(`${ADMIN_SESSION_COOKIE_NAME}=`)) return callback(null, true);
       const origin = req.headers.origin;
-      if (!origin) return callback(null, true);
+      // Browser WebSocket handshakes include Origin. For an admin-cookie
+      // connection, a missing Origin cannot be verified as same-site, so fail
+      // closed instead of allowing an unverifiable cross-site handshake.
+      if (!origin) return callback(null, false);
       try {
         const originHost = new URL(origin).host.toLowerCase();
         const ownHosts = [req.headers.host, String(req.headers['x-forwarded-host'] ?? '').split(',')[0]]

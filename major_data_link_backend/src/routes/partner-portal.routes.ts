@@ -15,6 +15,7 @@ import { getPartnerActivitySummary } from '../services/partner-wallet.service.js
 import { requirePartnerSession } from '../middleware/partner-auth.js';
 import { decryptPartnerManualPII, isAdminManageablePartnerRequest } from '../services/partner-manual-admin.service.js';
 import { ApiError } from '../middleware/error.js';
+import { env } from '../config/env.js';
 import {
   configurePartnerWebhook,
   queuePartnerWebhookTest,
@@ -49,6 +50,62 @@ import { createEnterpriseOfferCode, ensurePartnerEnterpriseOfferCode } from '../
  */
 
 export const partnerPortalRoutes = Router();
+
+const PARTNER_REFRESH_COOKIE = 'mdl_partner_refresh';
+const PARTNER_COOKIE_PATH = '/api/partner-portal';
+
+function isPartnerPortalWebRequest(req: import('express').Request) {
+  return req.get('X-Client-Channel') === 'partner-web';
+}
+
+function sendPartnerAuthResponse(
+  req: import('express').Request,
+  res: import('express').Response,
+  tokens: Awaited<ReturnType<typeof issuePartnerAuthTokens>>,
+  partnerData: Awaited<ReturnType<typeof partnerProfile>>,
+  status = 200
+) {
+  const web = isPartnerPortalWebRequest(req);
+  if (web) {
+    res.cookie(PARTNER_REFRESH_COOKIE, tokens.refreshToken, {
+      httpOnly: true,
+      secure: env.NODE_ENV === 'production',
+      sameSite: 'lax',
+      path: PARTNER_COOKIE_PATH,
+      maxAge: env.REFRESH_TOKEN_TTL_SECONDS * 1000
+    });
+  }
+  return res.status(status).json({
+    status: true,
+    data: {
+      access_token: tokens.accessToken,
+      ...(!web ? { refresh_token: tokens.refreshToken } : {}),
+      expires_in: tokens.expiresIn,
+      partner: partnerData
+    }
+  });
+}
+
+function partnerRefreshTokenFromRequest(req: import('express').Request) {
+  const bodyToken = typeof req.body?.refresh_token === 'string' ? req.body.refresh_token : '';
+  if (bodyToken) return bodyToken;
+  if (!isPartnerPortalWebRequest(req)) return '';
+  for (const part of (req.headers.cookie ?? '').split(';')) {
+    const separator = part.indexOf('=');
+    if (separator < 0 || part.slice(0, separator).trim() !== PARTNER_REFRESH_COOKIE) continue;
+    try { return decodeURIComponent(part.slice(separator + 1).trim()); } catch { return ''; }
+  }
+  return '';
+}
+
+function clearPartnerRefreshCookie(res: import('express').Response) {
+  res.clearCookie(PARTNER_REFRESH_COOKIE, {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: PARTNER_COOKIE_PATH
+  });
+}
 
 const MAX_PASSWORD_FAILURES = 5;
 const PASSWORD_LOCKOUT_MINUTES = 30;
@@ -152,15 +209,7 @@ partnerPortalRoutes.post('/register', async (req, res) => {
   void syncResendContact('partner', { id: partner.id, email: partner.email, name: partner.businessName, resendContactId: partner.resendContactId }).catch(() => {});
 
   const tokens = await issuePartnerAuthTokens(partner);
-  res.status(201).json({
-    status: true,
-    data: {
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expires_in: tokens.expiresIn,
-      partner: await partnerProfile(partner)
-    }
-  });
+  sendPartnerAuthResponse(req, res, tokens, await partnerProfile(partner), 201);
 });
 
 partnerPortalRoutes.post('/login', async (req, res) => {
@@ -205,29 +254,20 @@ partnerPortalRoutes.post('/login', async (req, res) => {
   });
 
   const tokens = await issuePartnerAuthTokens(partner);
-  res.json({
-    status: true,
-    data: {
-      access_token: tokens.accessToken,
-      refresh_token: tokens.refreshToken,
-      expires_in: tokens.expiresIn,
-      partner: await partnerProfile(partner)
-    }
-  });
+  sendPartnerAuthResponse(req, res, tokens, await partnerProfile(partner));
 });
 
 partnerPortalRoutes.post('/refresh', async (req, res) => {
-  const body = z.object({ refresh_token: z.string().min(1) }).parse(req.body);
-  const { partner, tokens } = await rotatePartnerRefreshToken(body.refresh_token);
-  res.json({
-    status: true,
-    data: { access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_in: tokens.expiresIn, partner: await partnerProfile(partner) }
-  });
+  const refreshToken = partnerRefreshTokenFromRequest(req);
+  if (!refreshToken) throw new ApiError(401, 'Refresh token is required', 'INVALID_REFRESH_TOKEN');
+  const { partner, tokens } = await rotatePartnerRefreshToken(refreshToken);
+  sendPartnerAuthResponse(req, res, tokens, await partnerProfile(partner));
 });
 
 partnerPortalRoutes.post('/logout', requirePartnerSession, async (req, res) => {
-  const body = z.object({ refresh_token: z.string().min(1) }).parse(req.body);
-  await revokePartnerRefreshToken(body.refresh_token);
+  const refreshToken = partnerRefreshTokenFromRequest(req);
+  if (refreshToken) await revokePartnerRefreshToken(refreshToken);
+  clearPartnerRefreshCookie(res);
   res.json({ status: true, message: 'Logged out' });
 });
 
