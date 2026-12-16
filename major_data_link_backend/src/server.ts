@@ -50,7 +50,7 @@ async function startServer() {
     const { startVtpassReconciliationWorker } = await import('./services/vtpass-reconciliation.service.js');
     const { startVerificationSlipRetentionWorker } = await import('./services/verification-slip-retention.service.js');
     const { reconcilePendingPartnerVerificationTickets, reconcileStalePartnerVerificationLookups } = await import('./services/partner-verification.service.js');
-    const { reconcileStaleVerificationLookups } = await import('./services/verification.service.js');
+    const { reconcileStaleVerificationLookups, reconcilePendingManualCustomerTickets } = await import('./services/verification.service.js');
     const stopPartnerWebhookWorker = startPartnerWebhookWorker();
     const stopUserNotificationDeliveryWorker = startUserNotificationDeliveryWorker();
     const stopManualProviderAutoDispatchWorker = startManualProviderAutoDispatchWorker();
@@ -67,6 +67,18 @@ async function startServer() {
     reconcilePartnerTickets();
     const partnerTicketTimer = setInterval(reconcilePartnerTickets, 60_000);
     partnerTicketTimer.unref();
+
+    let manualCustomerTicketReconciliationRunning = false;
+    const reconcileManualCustomerTickets = () => {
+      if (manualCustomerTicketReconciliationRunning) return;
+      manualCustomerTicketReconciliationRunning = true;
+      void reconcilePendingManualCustomerTickets()
+        .catch((error) => console.error('[manual-provider-dispatch] customer status reconciliation failed', error))
+        .finally(() => { manualCustomerTicketReconciliationRunning = false; });
+    };
+    reconcileManualCustomerTickets();
+    const manualCustomerTicketTimer = setInterval(reconcileManualCustomerTickets, 30 * 60_000);
+    manualCustomerTicketTimer.unref();
 
     let staleVerificationCleanupRunning = false;
     const reconcileStaleVerificationRequests = () => {

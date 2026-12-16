@@ -233,6 +233,13 @@ async function checkPartnerAsync(params: {
       status: transaction.status === TransactionStatus.SUCCESS ? 'success' : 'failed', response: stored?.response ?? null };
   }
   if (transaction.provider === 'manual' || transaction.provider === 'manual_dispatching') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
+  const manualDispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
+  const failureReview = metadata.manual_failure_review as Record<string, unknown> | undefined;
+  if (manualDispatch?.status === 'submitted') {
+    if (failureReview?.status === 'awaiting_admin') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
+    const lastChecked = Date.parse(String(metadata.provider_status_checked_at ?? ''));
+    if (Number.isFinite(lastChecked) && Date.now() - lastChecked < 30 * 60_000) return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
+  }
   if (metadata.provider_outcome === 'unconfirmed') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
   const call = params.callByProvider[transaction.provider as VerificationProvider];
   if (!call) throw new ApiError(500, `No status-check implementation for provider "${transaction.provider}"`, 'PROVIDER_NOT_IMPLEMENTED');
@@ -284,6 +291,16 @@ async function checkPartnerAsync(params: {
         undefined, { pii: mergeSealedPII(metadata.pii, { response: result.response, check_raw: result.raw }), service: metadata.service, result: result.response, provider_raw_response: result.raw }, true);
       return { reference: transaction.reference, ticketId: result.ticketId, status: 'success', response: result.response };
     }
+    if (manualDispatch?.status === 'submitted') {
+      const detectedAt = new Date().toISOString();
+      await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: {
+        ...checkedMetadata,
+        manual_failure_review: { status: 'awaiting_admin', detected_at: detectedAt },
+        pii: mergeSealedPII(metadata.pii, { response: result.response, check_raw: result.raw })
+      } as Prisma.InputJsonValue } });
+      await createPartnerRequestUpdate({ transactionId: transaction.id, message: 'The request could not be completed. Our team is reviewing it; no refund decision has been made yet.' });
+      return { reference: transaction.reference, ticketId: result.ticketId, status: 'pending', response: null };
+    }
     await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: nextMetadata } });
     await reversePartnerPurchase(transaction.id, 'Verification provider reported a failed result');
     return { reference: transaction.reference, ticketId: result.ticketId, status: 'failed', response: result.response };
@@ -306,12 +323,16 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
       provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
       type: TransactionType.IDENTITY_SERVICE_REQUEST,
       providerRef: { not: null },
-      NOT: { metadata: { path: ['provider_outcome'], equals: 'unconfirmed' } },
+      NOT: [
+        { metadata: { path: ['provider_outcome'], equals: 'unconfirmed' } },
+        { metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
+      ],
       OR: [
-        { provider: 'franceverified', updatedAt: { lte: new Date(now - FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS) } },
-        { provider: 'techhub', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) } },
-        { provider: 'abjiktech', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) } },
-        { provider: 'verifyplatform', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) } }
+        { provider: 'franceverified', updatedAt: { lte: new Date(now - FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
+        { provider: 'techhub', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
+        { provider: 'abjiktech', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
+        { provider: 'verifyplatform', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
+        { provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] }, updatedAt: { lte: new Date(now - 30 * 60_000) }, metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } }
       ]
     },
     orderBy: { updatedAt: 'asc' }, take: limit
@@ -326,6 +347,10 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
       await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkIpeClearance(id), abjiktech: (id: string) => abjikTicketService.checkIpeClearance(id), franceverified: (id: string) => checkIpeClearanceFV(id), verifyplatform: (id: string) => verifyPlatformService.checkIpe(id) } });
     } else if (typeof service === 'string' && service.startsWith('NIN_VALIDATION_')) {
       await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkNinValidation(id), abjiktech: (id: string) => abjikTicketService.checkNinValidation(id), franceverified: (id: string) => checkNinValidationFV(id), verifyplatform: (id: string) => verifyPlatformService.checkNinValidation(id) } });
+    } else if (service === 'BVN_RETRIEVAL') {
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkBvnRetrieval(id), abjiktech: (id: string) => abjikTicketService.checkBvnRetrieval(id), verifyplatform: (id: string) => verifyPlatformService.checkBvnRetrieval(id) } });
+    } else if (service === 'NIN_DELINKING') {
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkDelinking(id) } });
     }
   }));
 }
@@ -785,5 +810,6 @@ export const partnerVerification = {
   }),
   checkBvnRetrieval: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: {
     techhub: (id) => techhubService.checkBvnRetrieval(id), abjiktech: (id) => abjikTicketService.checkBvnRetrieval(id), verifyplatform: (id) => verifyPlatformService.checkBvnRetrieval(id)
-  } })
+  } }),
+  checkDelinking: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkDelinking(id) } })
 };

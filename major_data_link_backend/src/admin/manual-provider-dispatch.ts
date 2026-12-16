@@ -1,17 +1,21 @@
 import type { Request, Router } from 'express';
-import { TransactionStatus, TransactionType } from '@prisma/client';
+import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { openPII } from '../lib/pii.js';
 import { dispatchManualCustomerRequest, dispatchManualPartnerRequest, manualDispatchProviderConfigured, manualDispatchProviders } from '../services/manual-provider-dispatch.service.js';
 import type { ManualDispatchProvider } from '../services/manual-provider-dispatch.service.js';
 import { logAdminAction } from './audit.js';
 import type { AdminSessionUser } from './auth.js';
-import { checkBvnRetrievalStatus, checkIpeClearanceStatus, checkNinValidationStatus, checkPersonalizationStatus } from '../services/verification.service.js';
+import { checkBvnRetrievalStatus, checkDelinkingStatus, checkIpeClearanceStatus, checkNinValidationStatus, checkPersonalizationStatus } from '../services/verification.service.js';
 import { partnerVerification } from '../services/partner-verification.service.js';
 import { createPartnerRequestUpdate } from '../services/partner-request-update.service.js';
 import { recoverRefundedFranceVerification } from '../services/partner-verification-recovery.service.js';
 import { koboToNaira } from '../lib/money.js';
 import { resendPartnerTransactionWebhook } from '../services/partner-webhook.service.js';
+import { enqueuePartnerTransactionWebhook, deliverDuePartnerWebhooks } from '../services/partner-webhook.service.js';
+import { refundWallet } from '../services/wallet.service.js';
+import { reversePartnerPurchase } from '../services/partner-wallet.service.js';
+import { notifyUser } from '../services/notification.service.js';
 import { getPricingSettings, updatePricingSettings } from '../services/pricing-settings.service.js';
 import { manualAutoDispatchProviderOptions } from '../services/manual-provider-auto-dispatch.service.js';
 import { getVerificationFallbackOrder, listProviderAvailability, MANAGED_PROVIDERS, PROVIDER_LABELS, updateProviderAvailability, updateVerificationFallbackOrders, type ManagedProvider } from '../services/provider-settings.service.js';
@@ -158,27 +162,35 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       const service = serviceName(metadata);
       const isTin = row.type === TransactionType.TIN_SERVICE_REQUEST;
       const dispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
+      const failureReview = metadata.manual_failure_review as Record<string, unknown> | undefined;
+      const pii = openPII<Record<string, unknown>>(metadata.pii);
+      const providerResult = pii?.response && typeof pii.response === 'object' ? pii.response as Record<string, unknown> : {};
+      const rawCheck = pii?.check_raw && typeof pii.check_raw === 'object' ? pii.check_raw as Record<string, unknown> : {};
+      const rawData = rawCheck.data && typeof rawCheck.data === 'object' ? rawCheck.data as Record<string, unknown> : {};
       const inRecovery = row.provider === 'manual_dispatching';
       const dispatched = row.provider === 'techhub' || row.provider === 'abjiktech' || row.provider === 'franceverified' || row.provider === 'hubbu' || row.provider === 'verifyplatform';
       const active = row.status === TransactionStatus.PENDING || row.status === TransactionStatus.PROCESSING;
-      const checkable = active && dispatched && row.provider !== 'hubbu' && (service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service === 'BVN_RETRIEVAL' || service.startsWith('NIN_VALIDATION_'));
+      const checkable = active && dispatched && row.provider !== 'hubbu' && (service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service === 'BVN_RETRIEVAL' || service === 'NIN_DELINKING' || service.startsWith('NIN_VALIDATION_'));
       const canRecover = row.kind === 'partner' && row.provider === 'franceverified' && row.status === TransactionStatus.REVERSED && (service.startsWith('NIN_VALIDATION_') || service === 'IPE_CLEARANCE');
       const dispatchError = typeof dispatch?.error === 'string' ? `<small class="recovery">Last dispatch failed: ${escapeHtml(dispatch.error)}</small>` : '';
       const lastUpdate = row.kind === 'partner' && 'requestUpdates' in row && Array.isArray(row.requestUpdates) && row.requestUpdates[0]
         ? `<small>Latest partner update: ${escapeHtml(row.requestUpdates[0].message)}</small>` : '';
       const providerChoices = (await providersFor(service)).map(({ provider, enabled }) => `<option value="${provider}" ${enabled ? '' : 'disabled'}>${providerLabel(provider)}${enabled ? '' : ' (disabled or not configured)'}</option>`).join('');
+      const failureMessage = [providerResult.message, providerResult.error, providerResult.reason, rawCheck.message, rawData.message, rawData.error, rawData.reason].find((value): value is string => typeof value === 'string' && Boolean(value.trim()));
+      const reviewMessage = failureMessage ? `<small class="failure-detail">${escapeHtml(failureMessage)}</small>` : '';
+      const reviewActions = failureReview?.status === 'awaiting_admin' ? `<div class="review"><b>Provider status: FAILED · Admin decision required</b><small>No refund has been issued. Review the result and choose an action.</small>${reviewMessage}<form method="post" action="/admin/manual-provider-dispatch/review-failure/${row.kind}/${encodeURIComponent(row.id)}" onsubmit="return confirm('Refund this failed request?')"><input type="hidden" name="decision" value="refund"><button class="refund" type="submit">Refund requester</button></form><form method="post" action="/admin/manual-provider-dispatch/review-failure/${row.kind}/${encodeURIComponent(row.id)}" onsubmit="return confirm('Mark failed without refund? This decision may be irreversible.')"><input type="hidden" name="decision" value="no_refund"><button type="submit">Close without refund</button></form></div>` : '';
+      const statusTag = row.status === TransactionStatus.SUCCESS ? `<span class="status success">SUCCESS</span>` : row.status === TransactionStatus.FAILED ? `<span class="status failed">FAILED</span>` : failureReview?.status === 'awaiting_admin' ? `<span class="status failed">FAILED · REVIEW</span>` : `<span class="status pending">${escapeHtml(row.status)}</span>`;
       const form = isTin
         ? `<strong>TIN is a manual provider service</strong><small>No automated TIN provider endpoint is configured. Review the request details and process it from the partner request queue.</small><a href="/admin/partner-manual-requests">Open partner request queue</a>`
         : dispatched
-        ? `<strong>${escapeHtml(row.provider === 'franceverified' ? 'FranceVerified' : row.provider === 'abjiktech' ? 'AbjikTech' : row.provider === 'hubbu' ? 'Hubbu' : row.provider === 'verifyplatform' ? 'VerifyPlatform' : 'Techhub')} · ${escapeHtml(row.status.toLowerCase())}</strong>${row.providerRef || metadata.ticket_id ? `<small>Ticket: ${escapeHtml(row.providerRef ?? String(metadata.ticket_id))}</small>` : ''}${row.provider === 'hubbu' && active ? `<small>Hubbu does not document a status endpoint. Check the Hubbu dashboard, then complete this request from the ${row.kind === 'partner' ? '<a href="/admin/partner-manual-requests">partner request queue</a>' : '<a href="/admin/manual-requests">manual requests</a>'} page.</small>` : ''}${lastUpdate}${canRecover ? `<form method="post" action="/admin/manual-provider-dispatch/recover/${encodeURIComponent(row.id)}" onsubmit="return confirm('This will debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')} again and resume polling the existing FranceVerified ticket. Continue?')"><button type="submit">Restore request · debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')}</button></form>` : ''}${checkable ? `<form method="post" action="/admin/manual-provider-dispatch/status/${row.kind}/${encodeURIComponent(row.id)}"><button type="submit">Check status</button></form>` : ''}${row.kind === 'partner' && active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Progress update for API partner"><button type="submit">Send update</button></form>` : ''}${row.kind === 'partner' && row.status === TransactionStatus.SUCCESS ? `<form method="post" action="/admin/manual-provider-dispatch/resend-completion/${encodeURIComponent(row.id)}"><button type="submit">Resend completion to partner</button></form>` : ''}${row.kind === 'partner' && !active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Completion/update note for API partner"><button type="submit">Send update</button></form>` : ''}`
+        ? `<div class="dispatch-status">${statusTag}<small>${escapeHtml(row.provider === 'franceverified' ? 'FranceVerified' : row.provider === 'abjiktech' ? 'AbjikTech' : row.provider === 'hubbu' ? 'Hubbu' : row.provider === 'verifyplatform' ? 'VerifyPlatform' : 'Techhub')} · ${escapeHtml(row.status.toLowerCase())}</small></div>${row.providerRef || metadata.ticket_id ? `<small>Ticket: ${escapeHtml(row.providerRef ?? String(metadata.ticket_id))}</small>` : ''}${reviewActions}${row.provider === 'hubbu' && active ? `<small>Hubbu does not document a status endpoint. Check the Hubbu dashboard, then complete this request from the ${row.kind === 'partner' ? '<a href="/admin/partner-manual-requests">partner request queue</a>' : '<a href="/admin/manual-requests">manual requests</a>'} page.</small>` : ''}${lastUpdate}${canRecover ? `<form method="post" action="/admin/manual-provider-dispatch/recover/${encodeURIComponent(row.id)}" onsubmit="return confirm('This will debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')} again and resume polling the existing FranceVerified ticket. Continue?')"><button type="submit">Restore request · debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')}</button></form>` : ''}${checkable ? `<form method="post" action="/admin/manual-provider-dispatch/status/${row.kind}/${encodeURIComponent(row.id)}"><button type="submit">Check status</button></form>` : ''}${row.kind === 'partner' && active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Progress update for API partner"><button type="submit">Send update</button></form>` : ''}${row.kind === 'partner' && row.status === TransactionStatus.SUCCESS ? `<form method="post" action="/admin/manual-provider-dispatch/resend-completion/${encodeURIComponent(row.id)}"><button type="submit">Resend completion to partner</button></form>` : ''}${row.kind === 'partner' && !active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Completion/update note for API partner"><button type="submit">Send update</button></form>` : ''}`
         : inRecovery
         ? `<strong class="recovery">Provider may have accepted this request. Reconcile it manually; do not resubmit.</strong><small>State: ${escapeHtml(String(dispatch?.status ?? 'unknown'))}</small>${typeof dispatch?.error === 'string' ? `<small>${escapeHtml(dispatch.error)}</small>` : ''}`
         : `<form method="post" action="/admin/manual-provider-dispatch/${row.kind}/${encodeURIComponent(row.id)}"><select name="provider" required><option value="">Choose provider</option>${providerChoices}</select><button type="submit">Send request</button></form>${dispatchError}`;
-      const pii = openPII<Record<string, unknown>>(metadata.pii);
       const ipe = typeof metadata.ipe_type === 'string' ? `<small>IPE type: ${escapeHtml(metadata.ipe_type.replace(/_/g, ' '))}</small>` : '';
       return `<tr><td>${escapeHtml(row.source)}</td><td><strong>${escapeHtml(service.replace(/_/g, ' '))}</strong>${ipe}<small>${escapeHtml(row.reference)}</small></td><td>${escapeHtml(row.owner)}<small>${escapeHtml(row.email)}</small></td><td class="identifier">${escapeHtml(displayIdentifier(pii))}</td><td>${escapeHtml(row.createdAt.toLocaleString())}</td><td>${form}</td></tr>`;
     }))).join('') : '<tr><td colspan="6" class="empty">No eligible ticket-based requests are waiting for provider dispatch.</td></tr>';
-    return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manual Provider Dispatch</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top{display:flex;justify-content:space-between;align-items:center;gap:16px}.hint{color:#536273}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}.notice{background:#fff8df;border:1px solid #e7d28a;padding:12px;border-radius:8px}.settings{background:#fff;padding:16px;border:1px solid #dbe3ee;border-radius:10px;margin:18px 0}.settings form{display:flex;gap:12px;align-items:end;flex-wrap:wrap;min-width:0}.settings label{display:grid;gap:6px;font-weight:700}.settings select{min-width:180px}table{border-collapse:collapse;width:100%;min-width:1000px;background:#fff;box-shadow:0 1px 4px #0001}th,td{text-align:left;padding:12px;border-bottom:1px solid #e7edf4;vertical-align:top}th{background:#0b2f73;color:#fff}.identifier{font-weight:700;white-space:nowrap;font-family:monospace}small{display:block;color:#5b6878;margin-top:4px}form{display:flex;gap:8px;min-width:240px}select,button{font:inherit;border:1px solid #bdc9d8;border-radius:6px;padding:8px}button{background:#0b2f73;color:white;border:0;font-weight:bold;cursor:pointer}.recovery{color:#9a3412}.empty{text-align:center;padding:30px}</style></head><body><div class="top"><div><h1>Manual Provider Dispatch</h1><p class="hint">Choose a supported provider for manual ticket-based requests such as NIN Validation, BVN Retrieval, IPE Clearance, and Personalization. Partner TIN requests are listed here for manual handling.</p></div><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<p class="notice">Dispatch sends a live request to the selected provider. Requests marked for recovery were accepted upstream or have an uncertain outcome; do not submit them again. TIN currently has no automated provider adapter.</p>${autoDispatchSettings}<div style="overflow-x:auto"><table><thead><tr><th>Source</th><th>Service / reference</th><th>Account</th><th>Identifier</th><th>Submitted</th><th>Provider action</th></tr></thead><tbody>${table}</tbody></table></div></body></html>`);
+    return res.type('html').send(`<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Manual Provider Dispatch</title><style>body{font:14px Arial,sans-serif;background:#f5f6f8;color:#18212f;margin:0;padding:28px}a{color:#0756b8;font-weight:600;text-decoration:none}.top{display:flex;justify-content:space-between;align-items:center;gap:16px}.hint{color:#536273}.flash{background:#e6f4ea;color:#155724;padding:12px;border-radius:8px}.notice{background:#fff8df;border:1px solid #e7d28a;padding:12px;border-radius:8px}.settings{background:#fff;padding:16px;border:1px solid #dbe3ee;border-radius:10px;margin:18px 0}.settings form{display:flex;gap:12px;align-items:end;flex-wrap:wrap;min-width:0}.settings label{display:grid;gap:6px;font-weight:700}.settings select{min-width:180px}table{border-collapse:collapse;width:100%;min-width:1000px;background:#fff;box-shadow:0 1px 4px #0001}th,td{text-align:left;padding:12px;border-bottom:1px solid #e7edf4;vertical-align:top}th{background:#0b2f73;color:#fff}.identifier{font-weight:700;white-space:nowrap;font-family:monospace}small{display:block;color:#5b6878;margin-top:4px}form{display:flex;gap:8px;min-width:240px}select,button{font:inherit;border:1px solid #bdc9d8;border-radius:6px;padding:8px}button{background:#0b2f73;color:white;border:0;font-weight:bold;cursor:pointer}.recovery{color:#9a3412}.empty{text-align:center;padding:30px}.status{display:inline-block;padding:5px 9px;border-radius:16px;font-size:11px;font-weight:700}.status.success{background:#dcfce7;color:#166534}.status.failed{background:#fee2e2;color:#991b1b}.status.pending{background:#fef3c7;color:#92400e}.review{background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;padding:10px;margin:8px 0}.review b,.failure-detail{color:#9a3412}.review form{margin-top:8px}.review .refund{background:#15803d}</style></head><body><div class="top"><div><h1>Manual Provider Dispatch</h1><p class="hint">Choose a supported provider for manual ticket-based requests such as NIN Validation, BVN Retrieval, IPE Clearance, and Personalization. Partner TIN requests are listed here for manual handling.</p></div><a href="/admin">← Admin Dashboard</a></div>${flash ? `<p class="flash">${flash}</p>` : ''}<p class="notice">Dispatch sends a live request to the selected provider. Requests marked for recovery were accepted upstream or have an uncertain outcome; do not submit them again. TIN currently has no automated provider adapter.</p>${autoDispatchSettings}<div style="overflow-x:auto"><table><thead><tr><th>Source</th><th>Service / reference</th><th>Account</th><th>Identifier</th><th>Submitted</th><th>Provider action / status</th></tr></thead><tbody>${table}</tbody></table></div></body></html>`);
   });
 
   router.post('/manual-provider-dispatch/auto-settings', async (req: Request, res) => {
@@ -234,28 +246,87 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       if (source === 'partner') {
         const tx = await prisma.partnerTransaction.findUnique({ where: { id } });
         const service = serviceName(tx?.metadata);
-        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
+        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL', 'NIN_DELINKING'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
         const result = service === 'IPE_CLEARANCE' ? await partnerVerification.checkIpeClearance(tx.partnerId, tx.providerRef ?? '')
           : service === 'NIN_PERSONALIZATION' ? await partnerVerification.checkPersonalization(tx.partnerId, tx.providerRef ?? '')
              : service === 'BVN_RETRIEVAL' ? await partnerVerification.checkBvnRetrieval(tx.partnerId, tx.providerRef ?? '')
+               : service === 'NIN_DELINKING' ? await partnerVerification.checkDelinking(tx.partnerId, tx.providerRef ?? '')
                : await partnerVerification.checkNinValidation(tx.partnerId, tx.providerRef ?? '');
         await logAdminAction({ adminId: admin.id, action: 'CHECK_MANUAL_PROVIDER_STATUS', targetType: 'PartnerTransaction', targetId: id, metadata: { provider: tx.provider, status: result.status } });
-        return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(`Provider status for ${tx.reference}: ${result.status}`)}`);
+        const latest = await prisma.partnerTransaction.findUnique({ where: { id }, select: { metadata: true } });
+        const review = (latest?.metadata as Record<string, unknown> | null)?.manual_failure_review as Record<string, unknown> | undefined;
+        const shownStatus = review?.status === 'awaiting_admin' ? 'failed; admin decision required' : result.status;
+        return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(`Request status for ${tx.reference}: ${shownStatus}`)}`);
       }
       if (source === 'customer') {
         const tx = await prisma.transaction.findUnique({ where: { id } });
         const service = serviceName(tx?.metadata);
-        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
+        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL', 'NIN_DELINKING'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
         const result = service === 'IPE_CLEARANCE' ? await checkIpeClearanceStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
           : service === 'NIN_PERSONALIZATION' ? await checkPersonalizationStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
              : service === 'BVN_RETRIEVAL' ? await checkBvnRetrievalStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
+               : service === 'NIN_DELINKING' ? await checkDelinkingStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
                : await checkNinValidationStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' });
         await logAdminAction({ adminId: admin.id, action: 'CHECK_MANUAL_PROVIDER_STATUS', targetType: 'Transaction', targetId: id, metadata: { provider: tx.provider, status: result.status } });
-        return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(`Provider status for ${tx.reference}: ${result.status}`)}`);
+        const latest = await prisma.transaction.findUnique({ where: { id }, select: { metadata: true } });
+        const review = (latest?.metadata as Record<string, unknown> | null)?.manual_failure_review as Record<string, unknown> | undefined;
+        const shownStatus = review?.status === 'awaiting_admin' ? 'failed; admin decision required' : result.status;
+        return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(`Request status for ${tx.reference}: ${shownStatus}`)}`);
       }
       return res.status(400).send('Invalid request source.');
     } catch (error) {
       return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(error instanceof Error ? error.message : 'Could not check provider status.')}`);
+    }
+  });
+
+  router.post('/manual-provider-dispatch/review-failure/:source(customer|partner)/:id', async (req: Request, res) => {
+    const admin = req.session?.adminUser as AdminSessionUser | undefined;
+    if (!admin) return res.redirect('/admin/login');
+    if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can decide failure refunds.');
+    const source = String(req.params.source);
+    const id = String(req.params.id);
+    const decision = field(req, 'decision');
+    if (decision !== 'refund' && decision !== 'no_refund') return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+failure+decision.');
+    try {
+      if (source === 'customer') {
+        const tx = await prisma.transaction.findUnique({ where: { id } });
+        const metadata = (tx?.metadata as Record<string, unknown> | null) ?? {};
+        const review = metadata.manual_failure_review as Record<string, unknown> | undefined;
+        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || review?.status !== 'awaiting_admin') throw new Error('This customer request no longer needs a failure decision.');
+        if (decision === 'refund') {
+          await refundWallet({ transactionId: tx.id, userId: tx.userId, reason: 'Admin approved a refund after reviewing the provider failure.' });
+          const current = await prisma.transaction.findUniqueOrThrow({ where: { id } });
+          await prisma.transaction.update({ where: { id }, data: { metadata: { ...(current.metadata as Record<string, unknown>), manual_failure_review: { ...review, status: 'resolved_refund', decided_at: new Date().toISOString(), decided_by: admin.id } } as Prisma.InputJsonValue } });
+        } else {
+          const decidedAt = new Date().toISOString();
+          const claim = await prisma.transaction.updateMany({ where: { id, status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] }, metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }, data: { status: TransactionStatus.FAILED, metadata: { ...metadata, failure_reason: 'Provider reported failure; admin reviewed with no refund.', manual_failure_review: { ...review, status: 'resolved_no_refund', decided_at: decidedAt, decided_by: admin.id } } as Prisma.InputJsonValue } });
+          if (!claim.count) throw new Error('Another admin action already resolved this request.');
+          await notifyUser({ userId: tx.userId, type: 'TRANSACTION', title: 'Request failed', body: 'Your request could not be completed. It has been reviewed; no refund was issued for this service.', data: { transactionId: tx.id, reference: tx.reference, status: 'failed' }, dedupeKey: `verification:${tx.id}:failure-no-refund` });
+        }
+        await logAdminAction({ adminId: admin.id, action: decision === 'refund' ? 'REFUND_MANUAL_PROVIDER_FAILURE' : 'CLOSE_MANUAL_PROVIDER_FAILURE_NO_REFUND', targetType: 'Transaction', targetId: id, metadata: { reference: tx.reference } });
+      } else {
+        const tx = await prisma.partnerTransaction.findUnique({ where: { id } });
+        const metadata = (tx?.metadata as Record<string, unknown> | null) ?? {};
+        const review = metadata.manual_failure_review as Record<string, unknown> | undefined;
+        if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || review?.status !== 'awaiting_admin') throw new Error('This partner request no longer needs a failure decision.');
+        if (decision === 'refund') {
+          await reversePartnerPurchase(tx.id, 'Admin approved a refund after reviewing the provider failure.');
+          const current = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id } });
+          await prisma.partnerTransaction.update({ where: { id }, data: { metadata: { ...(current.metadata as Record<string, unknown>), manual_failure_review: { ...review, status: 'resolved_refund', decided_at: new Date().toISOString(), decided_by: admin.id } } as Prisma.InputJsonValue } });
+        } else {
+          const decidedAt = new Date().toISOString();
+          const claim = await prisma.partnerTransaction.updateMany({ where: { id, status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] }, metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }, data: { status: TransactionStatus.FAILED, metadata: { ...metadata, failure_reason: 'Provider reported failure; admin reviewed with no refund.', manual_failure_review: { ...review, status: 'resolved_no_refund', decided_at: decidedAt, decided_by: admin.id } } as Prisma.InputJsonValue } });
+          if (!claim.count) throw new Error('Another admin action already resolved this request.');
+          const finalTx = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id } });
+          await createPartnerRequestUpdate({ transactionId: id, message: 'The request has been reviewed and marked as failed. No refund was issued for this service.' });
+          await enqueuePartnerTransactionWebhook(finalTx);
+          void deliverDuePartnerWebhooks(1).catch((error) => console.error('[partner-webhooks] failure decision delivery failed', error));
+        }
+        await logAdminAction({ adminId: admin.id, action: decision === 'refund' ? 'REFUND_MANUAL_PROVIDER_FAILURE' : 'CLOSE_MANUAL_PROVIDER_FAILURE_NO_REFUND', targetType: 'PartnerTransaction', targetId: id, metadata: { reference: tx.reference } });
+      }
+      return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(decision === 'refund' ? 'Refund decision applied.' : 'Request closed without refund.')}`);
+    } catch (error) {
+      return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(error instanceof Error ? error.message : 'Could not resolve failed request.')}`);
     }
   });
 

@@ -88,11 +88,15 @@ export class VerifyPlatformService {
     return { ok: body.success === true && Boolean(ticketId), accepted: body.success === true, pending: ['pending','processing','queued'].includes(status), ticketId, message: text(body.message) ?? 'Request submitted', raw };
   }
   private async check(path: string, identifier: string, key: 'transaction_id'|'ticket_id'|'trackingID' = 'transaction_id'): Promise<TechhubAsyncStatusResult> {
-    const { body, raw } = await this.post(path, { [key]: identifier });
+    // Status endpoints can return a valid failed job in an HTTP 200 envelope
+    // with success:false. Do not throw that away as a transport error: manual
+    // dispatch needs the failure reason for admin review and refund choice.
+    const { body, raw } = await this.post(path, { [key]: identifier }, true);
     const data = record(body.data);
-    const state = String(data.status ?? '').toLowerCase();
+    const state = String(data.status ?? body.status ?? record(body.result).status ?? '').toLowerCase();
     const status = ['completed','success','successful'].includes(state) ? 'success' : ['failed','failure','rejected','blocked','incompleted','invalid nin'].includes(state) ? 'failed' : 'pending';
-    return { ticketId: identifier, status, response: data, raw };
+    const response = Object.keys(data).length ? data : body;
+    return { ticketId: identifier, status, response, raw };
   }
 
   submitBvnRetrieval(phone: string, firstName: string, lastName: string) { return this.submit('bvn_retrieval', { phone, first_name: firstName, last_name: lastName }, 'transaction_id'); }

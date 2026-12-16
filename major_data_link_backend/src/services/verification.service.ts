@@ -1153,16 +1153,8 @@ export type SlipStatusResult =
  * a supported remote PDF URL to serve. Provider responses may put the slip
  * inside user_data instead of beside it. */
 export function hasDownloadableSlipDocument(value: unknown): boolean {
-  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
-  const pii = value as Record<string, unknown>;
-  const userData = pii.user_data && typeof pii.user_data === 'object' && !Array.isArray(pii.user_data)
-    ? pii.user_data as Record<string, unknown>
-    : {};
-  const candidates = [
-    pii.pdf_base64, pii.pdfBase64, pii.pdf_url, pii.pdfUrl,
-    userData.pdf_base64, userData.pdfBase64, userData.pdf_url, userData.pdfUrl, userData.slip_url
-  ];
-  return candidates.some((candidate) => typeof candidate === 'string' && candidate.trim().length > 0);
+  const artifact = findVerificationSlipArtifact(value);
+  return Boolean(artifact.pdfBase64 || artifact.pdfUrl);
 }
 
 export async function getSlipStatus(params: { userId: string; reference: string }): Promise<SlipStatusResult> {
@@ -1985,6 +1977,13 @@ async function checkAsyncServiceStatus(params: {
   }
 
   const metadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  const manualDispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
+  const failureReview = metadata.manual_failure_review as Record<string, unknown> | undefined;
+  if (manualDispatch?.status === 'submitted') {
+    if (failureReview?.status === 'awaiting_admin') return { ticketId: params.ticketId, status: 'pending', response: null };
+    const lastChecked = Date.parse(String(metadata.provider_status_checked_at ?? ''));
+    if (Number.isFinite(lastChecked) && Date.now() - lastChecked < 30 * 60_000) return { ticketId: params.ticketId, status: 'pending', response: null };
+  }
   const existingMetadata = metadata;
   const service = typeof metadata.service === 'string' ? metadata.service : transaction.type.toLowerCase();
   if (metadata.provider_outcome === 'unconfirmed' && !realProviderTicket(metadata)) {
@@ -2009,6 +2008,18 @@ async function checkAsyncServiceStatus(params: {
 
   if (result.status === 'pending') {
     await prisma.transaction.update({ where: { id: transaction.id }, data: { metadata: { ...existingMetadata, provider_status_checked_at: new Date().toISOString() } as Prisma.InputJsonValue } });
+    return { ticketId: result.ticketId, status: 'pending', response: null };
+  }
+
+  if (result.status === 'failed' && manualDispatch?.status === 'submitted') {
+    const checkedAt = new Date().toISOString();
+    await prisma.transaction.update({ where: { id: transaction.id }, data: { metadata: {
+      ...existingMetadata,
+      provider_status_checked_at: checkedAt,
+      manual_failure_review: { status: 'awaiting_admin', detected_at: checkedAt },
+      pii: mergeSealedPII(existingMetadata.pii, { response: result.response, check_raw: result.raw })
+    } as Prisma.InputJsonValue } });
+    await notifyUser({ userId: params.userId, type: 'TRANSACTION', title: 'Request needs review', body: 'The request could not be completed. Our team is reviewing it; no refund decision has been made yet.', data: { transactionId: transaction.id, reference: transaction.reference, status: 'pending' }, dedupeKey: `verification:${transaction.id}:failure-review` });
     return { ticketId: result.ticketId, status: 'pending', response: null };
   }
 
@@ -2077,6 +2088,31 @@ async function checkAsyncServiceStatus(params: {
     body: `${transaction.description} could not be completed. Your wallet has been refunded.`,
     data: { transactionId: transaction.id, reference: transaction.reference, status: 'reversed' }, dedupeKey: `verification:${transaction.id}:failure` });
   return { ticketId: result.ticketId, status: 'failed', response: { message: publicVerificationMessage(result.response?.message, 'Your request could not be completed. Please check the details and try again.') } };
+}
+
+const MANUAL_STATUS_POLL_MS = 30 * 60_000;
+/** Background polling for provider tickets submitted from Admin manual dispatch. */
+export async function reconcilePendingManualCustomerTickets(limit = 20) {
+  const cutoff = new Date(Date.now() - MANUAL_STATUS_POLL_MS);
+  const transactions = await prisma.transaction.findMany({
+    where: {
+      status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] },
+      provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
+      providerRef: { not: null },
+      updatedAt: { lte: cutoff },
+      metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' },
+      NOT: { metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
+    }, orderBy: { updatedAt: 'asc' }, take: limit
+  });
+  await Promise.allSettled(transactions.map(async (tx) => {
+    const service = String((tx.metadata as Record<string, unknown> | null)?.service ?? '');
+    const args = { userId: tx.userId, ticketId: tx.providerRef! };
+    if (service === 'NIN_PERSONALIZATION') return checkPersonalizationStatus(args);
+    if (service === 'BVN_RETRIEVAL') return checkBvnRetrievalStatus(args);
+    if (service === 'IPE_CLEARANCE') return checkIpeClearanceStatus(args);
+    if (service.startsWith('NIN_VALIDATION_')) return checkNinValidationStatus(args);
+    if (service === 'NIN_DELINKING') return checkDelinkingStatus(args);
+  }));
 }
 
 export function submitDelinking(params: { userId: string; nin: string; email: string; idempotencyKey?: string }) {

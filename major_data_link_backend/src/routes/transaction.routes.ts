@@ -97,6 +97,8 @@ function storedServiceDocument(metadata: unknown, updatedAt?: Date): StoredServi
   const pii = openPII<Record<string, unknown>>(record.pii);
   const artifact = findVerificationSlipArtifact(pii);
   const userData = pii?.user_data as Record<string, unknown> | undefined;
+  const response = pii?.response as Record<string, unknown> | undefined;
+  const responseUserData = response?.user_data as Record<string, unknown> | undefined;
   const base64Candidates: Array<{ value: unknown; label: string }> = [
     // A completed CAC certificate is the customer-facing document. Fall back
     // to its submission form while an admin is still processing it.
@@ -107,6 +109,10 @@ function storedServiceDocument(metadata: unknown, updatedAt?: Date): StoredServi
     { value: artifact.pdfBase64, label: 'service slip' },
     { value: userData?.pdf_base64, label: 'service slip' },
     { value: userData?.pdfBase64, label: 'service slip' },
+    { value: response?.pdf_base64, label: 'service slip' },
+    { value: response?.pdfBase64, label: 'service slip' },
+    { value: responseUserData?.pdf_base64, label: 'service slip' },
+    { value: responseUserData?.pdfBase64, label: 'service slip' },
     // A few older locally-generated records used this top-level field.
     { value: record.pdf_base64, label: 'service document' }
   ];
@@ -125,7 +131,12 @@ function storedServiceDocument(metadata: unknown, updatedAt?: Date): StoredServi
           { value: artifact.pdfUrl, label: 'service slip' },
           { value: userData?.pdf_url, label: 'service slip' },
           { value: userData?.pdfUrl, label: 'service slip' },
-          { value: userData?.slip_url, label: 'service slip' }
+          { value: userData?.slip_url, label: 'service slip' },
+          { value: response?.pdf_url, label: 'service slip' },
+          { value: response?.pdfUrl, label: 'service slip' },
+          { value: responseUserData?.pdf_url, label: 'service slip' },
+          { value: responseUserData?.pdfUrl, label: 'service slip' },
+          { value: responseUserData?.slip_url, label: 'service slip' }
         ];
         const remote = urlCandidates.find(({ value }) => typeof value === 'string' && value.trim().length > 0);
         return remote && typeof remote.value === 'string' ? { url: remote.value, label: remote.label } : null;

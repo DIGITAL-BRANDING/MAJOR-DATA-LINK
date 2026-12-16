@@ -7,6 +7,7 @@ import { openPII, sealPII, type SealedPII } from '../lib/pii.js';
 import { prisma } from '../lib/prisma.js';
 import { ApiError } from '../middleware/error.js';
 import { scrubProviderBrandDeep } from '../lib/provider-brand.js';
+import { findVerificationSlipArtifact, stripEmbeddedSlipArtifacts } from '../lib/verification-slip.js';
 
 const MAX_ATTEMPTS = 8;
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -69,6 +70,8 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
   const hasAttachment = typeof pii.delivered_file_base64 === 'string';
   const hasResult = tx.type === TransactionType.IDENTITY_SERVICE_REQUEST && typeof metadata?.service === 'string';
   const service = typeof metadata?.service === 'string' ? metadata.service : '';
+  const providerResult = pii.response && typeof pii.response === 'object' ? pii.response : pii.user_data;
+  const resultArtifact = findVerificationSlipArtifact(providerResult);
   const resultEndpoint = ticketId && service === 'IPE_CLEARANCE'
     ? `/verification/nin/ipe-clearance/${encodeURIComponent(ticketId)}`
     : ticketId && service.startsWith('NIN_VALIDATION_')
@@ -79,6 +82,13 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
   const completion = (hasAttachment || typeof pii.admin_note === 'string' || hasResult || tx.provider === 'manual') ? {
     note: typeof pii.admin_note === 'string' ? pii.admin_note : null,
     service: service || null,
+    ...(hasResult ? {
+      // Include the provider's structured result in the completion event.
+      // PDF bytes/URLs stay behind the authenticated result endpoint so a
+      // large slip does not inflate the transactional webhook outbox.
+      result: (providerResult ? stripEmbeddedSlipArtifacts(providerResult) : null) as Prisma.InputJsonValue,
+      document_available: Boolean(resultArtifact.pdfBase64 || resultArtifact.pdfUrl)
+    } : {}),
     attachment: hasAttachment ? {
       available: true,
       file_name: typeof pii.delivered_file_name === 'string' ? pii.delivered_file_name : 'document',
