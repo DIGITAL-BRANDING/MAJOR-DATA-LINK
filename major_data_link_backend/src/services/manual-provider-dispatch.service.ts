@@ -211,7 +211,17 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
     return { service, provider: params.provider, ticketId: result.ticketId };
   } catch (error) {
     const message = error instanceof Error ? error.message : 'Could not dispatch this request.';
-    if (!accepted && !outcomeUnknown && !(error instanceof ApiError && error.code === 'MANUAL_PROVIDER_REJECTED')) {
+    // VerifyPlatform explicitly rejects rate-limited personalization requests
+    // with a message confirming that processing did not start and no provider
+    // charge was made. Treat that response as a safe rejection so the original
+    // customer/partner request returns to the manual queue and can be retried.
+    const verifyPlatformSafeRejection = params.provider === 'verifyplatform'
+      && error instanceof ApiError
+      && error.code === 'VERIFYPLATFORM_REQUEST_FAILED'
+      && /too many requests|rate.?limit|not processed|not been charged|no charge/i.test(message);
+    const definitiveRejection = error instanceof ApiError
+      && (error.code === 'MANUAL_PROVIDER_REJECTED' || verifyPlatformSafeRejection);
+    if (!accepted && !outcomeUnknown && !definitiveRejection) {
       outcomeUnknown = true;
     }
     if (accepted || outcomeUnknown) {
@@ -229,6 +239,9 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
       else await prisma.transaction.update({ where: { id: params.id }, data: { provider: 'manual', metadata: failedMetadata } });
     }
     if (accepted || outcomeUnknown) throw new ApiError(502, message, 'MANUAL_PROVIDER_OUTCOME_UNKNOWN');
+    if (verifyPlatformSafeRejection) {
+      throw new ApiError(502, 'The provider rejected this request before processing it. It is back in the manual dispatch queue and can be retried.', 'MANUAL_PROVIDER_REJECTED');
+    }
     throw error;
   }
 }
