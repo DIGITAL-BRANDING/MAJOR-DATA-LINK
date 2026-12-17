@@ -3,6 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
 import { z } from 'zod';
 import { koboToNaira, nairaToKobo } from '../lib/money.js';
+import { stripEmbeddedSlipArtifacts } from '../lib/verification-slip.js';
 import { prisma } from '../lib/prisma.js';
 import { ApiError } from '../middleware/error.js';
 import { requirePartnerApiKey } from '../middleware/partner-auth.js';
@@ -452,7 +453,9 @@ partnerApiRoutes.post('/verification/nin/personalization', async (req, res) => {
 partnerApiRoutes.get('/verification/nin/personalization/:ticketId', async (req, res) => {
   const result = await partnerVerification.checkPersonalization(req.partner!.id, req.params.ticketId);
   res.set('Cache-Control', 'no-store');
-  res.json(asyncVerificationResponse(result));
+  // The provider's completed response can contain an attached PDF. Keep that
+  // available in the user's delivery flow, but never return it to API partners.
+  res.json(asyncVerificationResponse({ ...result, response: result.response ? stripEmbeddedSlipArtifacts(result.response) as Record<string, unknown> : null }));
 });
 
 partnerApiRoutes.post('/verification/bvn/slip', async (req, res) => {
@@ -707,6 +710,8 @@ partnerApiRoutes.get('/identity/requests/:reference', async (req, res) => {
     orderBy: { createdAt: 'asc' },
     select: { id: true, message: true, createdAt: true }
   });
+  const service = String((transaction.metadata as Record<string, unknown> | null)?.service ?? '');
+  const isPersonalization = service === 'NIN_PERSONALIZATION';
   const { pdf_base64, submission_pdf_base64, delivered_file_base64, delivered_file_name, delivered_file_mime, admin_note, provider_raw_response, submit_raw, check_raw, ...rest } = pii as Record<string, unknown>;
   res.set('Cache-Control', 'no-store');
   res.json({
@@ -717,14 +722,14 @@ partnerApiRoutes.get('/identity/requests/:reference', async (req, res) => {
       status: transaction.status.toLowerCase(),
       status_label: transaction.status === TransactionStatus.PROCESSING ? 'Processing' : transaction.status === TransactionStatus.SUCCESS ? 'Completed' : transaction.status === TransactionStatus.FAILED || transaction.status === TransactionStatus.REVERSED ? 'Failed' : 'Pending',
       created_at: transaction.createdAt.toISOString(),
-      submission_pdf_base64: (pdf_base64 as string | undefined) ?? (submission_pdf_base64 as string | undefined) ?? null,
-      delivered_file_base64: (delivered_file_base64 as string | undefined) ?? null,
-      delivered_file_name: (delivered_file_name as string | undefined) ?? null,
-      delivered_file_mime: (delivered_file_mime as string | undefined) ?? null,
+      submission_pdf_base64: isPersonalization ? null : (pdf_base64 as string | undefined) ?? (submission_pdf_base64 as string | undefined) ?? null,
+      delivered_file_base64: isPersonalization ? null : (delivered_file_base64 as string | undefined) ?? null,
+      delivered_file_name: isPersonalization ? null : (delivered_file_name as string | undefined) ?? null,
+      delivered_file_mime: isPersonalization ? null : (delivered_file_mime as string | undefined) ?? null,
       admin_note: (admin_note as string | undefined) ?? null,
-      result: pii.response ?? pii.user_data ?? null,
+      result: isPersonalization ? stripEmbeddedSlipArtifacts(pii.response ?? pii.user_data ?? null) : pii.response ?? pii.user_data ?? null,
       updates: updates.map((update) => ({ id: update.id, message: update.message, created_at: update.createdAt.toISOString() })),
-      details: rest
+      details: isPersonalization ? stripEmbeddedSlipArtifacts(rest) : rest
     }
   });
 });

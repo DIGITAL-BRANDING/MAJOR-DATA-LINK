@@ -11,9 +11,64 @@ import { findVerificationSlipArtifact, stripEmbeddedSlipArtifacts } from '../lib
 
 const MAX_ATTEMPTS = 8;
 const REQUEST_TIMEOUT_MS = 10_000;
+// Keep inline results comfortably below common partner/server request limits.
+// Partners can retrieve safe structured results through the authenticated API;
+// personalization PDFs are excluded from both events and partner responses.
+const MAX_INLINE_RESULT_BYTES = 24 * 1024;
 
 function sha256(value: string) { return createHash('sha256').update(value, 'utf8').digest('hex'); }
 function secretFromSealed(value: unknown) { return openPII<{ secret?: string }>(value)?.secret; }
+
+function providerMessage(value: unknown): string | undefined {
+  const queue: unknown[] = [value];
+  const seen = new Set<unknown>();
+  let best: string | undefined;
+  while (queue.length) {
+    const current = queue.shift();
+    if (!current || typeof current !== 'object' || Array.isArray(current) || seen.has(current)) continue;
+    seen.add(current);
+    const record = current as Record<string, unknown>;
+    for (const key of ['message', 'response_message', 'description', 'note', 'error']) {
+      const candidate = record[key];
+      if (typeof candidate === 'string' && candidate.trim() && candidate.trim().length > (best?.length ?? 0)) best = candidate.trim().slice(0, 2_000);
+    }
+    for (const key of ['data', 'result', 'response', 'details']) if (record[key] && typeof record[key] === 'object') queue.push(record[key]);
+  }
+  return best;
+}
+
+function compactInlineResult(value: unknown) {
+  if (value == null) return { result: null, truncated: false };
+  const sanitized = stripEmbeddedSlipArtifacts(value);
+  const serialized = JSON.stringify(sanitized);
+  if (typeof serialized !== 'string') return { result: null, truncated: true };
+  if (Buffer.byteLength(serialized, 'utf8') <= MAX_INLINE_RESULT_BYTES) {
+    return { result: sanitized, truncated: false };
+  }
+  // Provider responses can contain large portraits or encoded document data.
+  // Don't make the partner's webhook receiver accept multi-megabyte bodies;
+  // its API key can retrieve the complete, unchanged response at the endpoint.
+  return { result: null, truncated: true };
+}
+
+function compactWebhookPayload(value: unknown): Prisma.InputJsonValue {
+  const payload = scrubProviderBrandDeep(value);
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return payload as Prisma.InputJsonValue;
+  const data = (payload as Record<string, unknown>).data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return payload as Prisma.InputJsonValue;
+  const record = data as Record<string, unknown>;
+  delete record.provider;
+  for (const sectionName of ['completion', 'failure']) {
+    const section = record[sectionName];
+    if (!section || typeof section !== 'object' || Array.isArray(section)) continue;
+    const sectionRecord = section as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(sectionRecord, 'result')) continue;
+    const compacted = compactInlineResult(sectionRecord.result);
+    sectionRecord.result = compacted.result;
+    if (compacted.truncated) sectionRecord.result_truncated = true;
+  }
+  return payload as Prisma.InputJsonValue;
+}
 
 function isPrivateAddress(address: string) {
   if (isIP(address) === 4) {
@@ -70,6 +125,7 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
   const hasAttachment = typeof pii.delivered_file_base64 === 'string';
   const hasResult = tx.type === TransactionType.IDENTITY_SERVICE_REQUEST && typeof metadata?.service === 'string';
   const service = typeof metadata?.service === 'string' ? metadata.service : '';
+  const isPersonalization = service === 'NIN_PERSONALIZATION';
   const providerResult = pii.response && typeof pii.response === 'object' ? pii.response : pii.user_data;
   const resultArtifact = findVerificationSlipArtifact(providerResult);
   const resultEndpoint = ticketId && service === 'IPE_CLEARANCE'
@@ -87,9 +143,13 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
       // PDF bytes/URLs stay behind the authenticated result endpoint so a
       // large slip does not inflate the transactional webhook outbox.
       result: (providerResult ? stripEmbeddedSlipArtifacts(providerResult) : null) as Prisma.InputJsonValue,
-      document_available: Boolean(resultArtifact.pdfBase64 || resultArtifact.pdfUrl)
+      ...(isPersonalization ? {
+        message: providerMessage(providerResult) ?? (tx.status === TransactionStatus.SUCCESS ? 'Personalization completed.' : 'Personalization failed.')
+      } : { document_available: Boolean(resultArtifact.pdfBase64 || resultArtifact.pdfUrl) })
     } : {}),
-    attachment: hasAttachment ? {
+    // VerifyPlatform can include a completed personalization slip. Partners
+    // receive its status/message and structured response, never the PDF/file.
+    attachment: hasAttachment && !isPersonalization ? {
       available: true,
       file_name: typeof pii.delivered_file_name === 'string' ? pii.delivered_file_name : 'document',
       mime_type: typeof pii.delivered_file_mime === 'string' ? pii.delivered_file_mime : 'application/octet-stream'
@@ -117,7 +177,7 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
       completion
       ,...(tx.status === TransactionStatus.FAILED || tx.status === TransactionStatus.REVERSED ? {
         failure: {
-          message: typeof metadata?.failure_reason === 'string' ? metadata.failure_reason : 'The request could not be completed.',
+          message: (isPersonalization ? providerMessage(providerResult) : undefined) ?? (typeof metadata?.failure_reason === 'string' ? metadata.failure_reason : 'The request could not be completed.'),
           result: (providerResult ? stripEmbeddedSlipArtifacts(providerResult) : null) as Prisma.InputJsonValue,
           result_endpoint: resultEndpoint
         }
@@ -307,11 +367,10 @@ async function deliverOne(id: string) {
   const timestamp = Math.floor(Date.now() / 1000).toString();
   // Strip verification-provider brands from old queued payloads as well as
   // new events. The stored transaction still retains the internal provider.
-  const payload = scrubProviderBrandDeep(delivery.payload);
-  if (payload && typeof payload === 'object' && !Array.isArray(payload)) {
-    const data = (payload as Record<string, unknown>).data;
-    if (data && typeof data === 'object' && !Array.isArray(data)) delete (data as Record<string, unknown>).provider;
-  }
+  const payload = compactWebhookPayload(delivery.payload);
+  // Persist the compact version too, so pending retries and the outbox don't
+  // keep repeatedly storing/sending a large provider response.
+  await prisma.partnerWebhookDelivery.update({ where: { id }, data: { payload } });
   const rawBody = JSON.stringify(payload);
   let responseStatus: number | null = null;
   let errorMessage: string | null = null;
