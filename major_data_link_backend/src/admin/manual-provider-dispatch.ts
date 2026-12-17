@@ -172,7 +172,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       const inRecovery = row.provider === 'manual_dispatching';
       const dispatched = row.provider === 'techhub' || row.provider === 'abjiktech' || row.provider === 'franceverified' || row.provider === 'hubbu' || row.provider === 'verifyplatform';
       const active = row.status === TransactionStatus.PENDING || row.status === TransactionStatus.PROCESSING;
-      const canRetryUnknown = active && row.provider === 'manual_dispatching' && dispatch?.status === 'outcome_unknown' && !row.providerRef && typeof metadata.ticket_id !== 'string' && !isTin;
+      const canRetryUnknown = active && row.provider === 'manual_dispatching' && dispatch?.status === 'outcome_unknown' && !isTin;
       const checkable = active && dispatched && row.provider !== 'hubbu' && (service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service === 'BVN_RETRIEVAL' || service === 'NIN_DELINKING' || service.startsWith('NIN_VALIDATION_'));
       const canRecover = row.kind === 'partner' && row.provider === 'franceverified' && row.status === TransactionStatus.REVERSED && (service.startsWith('NIN_VALIDATION_') || service === 'IPE_CLEARANCE');
       const dispatchError = typeof dispatch?.error === 'string' ? `<small class="recovery">Last dispatch failed: ${escapeHtml(dispatch.error)}</small>` : '';

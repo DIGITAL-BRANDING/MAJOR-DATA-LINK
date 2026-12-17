@@ -276,16 +276,15 @@ export async function authorizeUnknownManualDispatchRetry(source: 'customer' | '
   if (!current || current.type !== TransactionType.IDENTITY_SERVICE_REQUEST
     || (current.status !== TransactionStatus.PENDING && current.status !== TransactionStatus.PROCESSING)
     || current.provider !== 'manual_dispatching'
-    || dispatch?.status !== 'outcome_unknown'
-    || current.providerRef || typeof metadata.ticket_id === 'string') {
-    throw new ApiError(409, 'This request is not eligible for an uncertain-outcome retry. Reconcile any recorded provider ticket first.', 'MANUAL_RETRY_NOT_ALLOWED');
+    || dispatch?.status !== 'outcome_unknown') {
+    throw new ApiError(409, 'This request is not eligible for an uncertain-outcome retry. Refresh the queue and review its current provider status.', 'MANUAL_RETRY_NOT_ALLOWED');
   }
   const service = serviceAndOperational(metadata).service;
   const history = Array.isArray(metadata.manual_dispatch_history) ? metadata.manual_dispatch_history : [];
   const updatedMetadata = {
     ...metadata,
     manual_dispatch: { ...dispatch, status: 'retry_authorized', authorized_at: new Date().toISOString() },
-    manual_dispatch_history: [...history, { provider: dispatch.provider, status: 'outcome_unknown_retry_authorized', authorized_at: new Date().toISOString(), error: dispatch.error }]
+    manual_dispatch_history: [...history, { provider: dispatch.provider, status: 'outcome_unknown_retry_authorized', authorized_at: new Date().toISOString(), error: dispatch.error, ...(current.providerRef ? { previous_provider_ref: current.providerRef } : {}), ...(typeof metadata.ticket_id === 'string' ? { previous_ticket_id: metadata.ticket_id } : {}) }]
   } as Prisma.InputJsonValue;
   const where = {
     id,
