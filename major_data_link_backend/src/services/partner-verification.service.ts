@@ -216,6 +216,7 @@ async function submitPartnerAsync(params: {
 
 async function checkPartnerAsync(params: {
   partnerId: string; ticketId: string;
+  force?: boolean;
   callByProvider: Partial<Record<VerificationProvider, (ticketId: string) => ReturnType<typeof techhubService.checkNinValidation>>>;
 }): Promise<PartnerAsyncStatusResult> {
   // A ticket can have a later, audited recovery request after an erroneous
@@ -238,7 +239,7 @@ async function checkPartnerAsync(params: {
   if (manualDispatch?.status === 'submitted') {
     if (failureReview?.status === 'awaiting_admin') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
     const lastChecked = Date.parse(String(metadata.provider_status_checked_at ?? ''));
-    if (Number.isFinite(lastChecked) && Date.now() - lastChecked < 20 * 60_000) return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
+    if (!params.force && Number.isFinite(lastChecked) && Date.now() - lastChecked < 20 * 60_000) return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
   }
   if (metadata.provider_outcome === 'unconfirmed') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
   const call = params.callByProvider[transaction.provider as VerificationProvider];
@@ -333,7 +334,7 @@ async function checkPartnerAsync(params: {
  * ticket, which defeats the point of a notification system. The worker only
  * handles services whose upstream status endpoints are already implemented.
  */
-export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
+export async function reconcilePendingPartnerVerificationTickets(limit = 5, force = false) {
   const now = Date.now();
   const transactions = await prisma.partnerTransaction.findMany({
     where: {
@@ -345,7 +346,7 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
         { metadata: { path: ['provider_outcome'], equals: 'unconfirmed' } },
         { metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
       ],
-      OR: [
+      OR: force ? [{ provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] } }] : [
         { provider: 'franceverified', updatedAt: { lte: new Date(now - FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
         { provider: 'techhub', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
         { provider: 'abjiktech', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
@@ -360,15 +361,15 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
     const service = metadata?.service;
     const ticketId = transaction.providerRef!;
     if (service === 'NIN_PERSONALIZATION') {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkPersonalization(id), abjiktech: (id: string) => abjikTicketService.checkPersonalization(id), verifyplatform: (id: string) => verifyPlatformService.checkPersonalization(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkPersonalization(id), abjiktech: (id: string) => abjikTicketService.checkPersonalization(id), verifyplatform: (id: string) => verifyPlatformService.checkPersonalization(id) } });
     } else if (service === 'IPE_CLEARANCE') {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkIpeClearance(id), abjiktech: (id: string) => abjikTicketService.checkIpeClearance(id), franceverified: (id: string) => checkIpeClearanceFV(id), verifyplatform: (id: string) => verifyPlatformService.checkIpe(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkIpeClearance(id), abjiktech: (id: string) => abjikTicketService.checkIpeClearance(id), franceverified: (id: string) => checkIpeClearanceFV(id), verifyplatform: (id: string) => verifyPlatformService.checkIpe(id) } });
     } else if (typeof service === 'string' && service.startsWith('NIN_VALIDATION_')) {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkNinValidation(id), abjiktech: (id: string) => abjikTicketService.checkNinValidation(id), franceverified: (id: string) => checkNinValidationFV(id), verifyplatform: (id: string) => verifyPlatformService.checkNinValidation(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkNinValidation(id), abjiktech: (id: string) => abjikTicketService.checkNinValidation(id), franceverified: (id: string) => checkNinValidationFV(id), verifyplatform: (id: string) => verifyPlatformService.checkNinValidation(id) } });
     } else if (service === 'BVN_RETRIEVAL') {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkBvnRetrieval(id), abjiktech: (id: string) => abjikTicketService.checkBvnRetrieval(id), verifyplatform: (id: string) => verifyPlatformService.checkBvnRetrieval(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkBvnRetrieval(id), abjiktech: (id: string) => abjikTicketService.checkBvnRetrieval(id), verifyplatform: (id: string) => verifyPlatformService.checkBvnRetrieval(id) } });
     } else if (service === 'NIN_DELINKING') {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, callByProvider: { techhub: (id: string) => techhubService.checkDelinking(id) } });
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkDelinking(id) } });
     }
   }));
 }

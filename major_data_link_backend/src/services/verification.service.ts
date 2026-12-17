@@ -2100,14 +2100,14 @@ async function checkAsyncServiceStatus(params: {
 
 const MANUAL_STATUS_POLL_MS = 30 * 60_000;
 /** Background polling for provider tickets submitted from Admin manual dispatch. */
-export async function reconcilePendingManualCustomerTickets(limit = 20) {
+export async function reconcilePendingManualCustomerTickets(limit = 20, force = false) {
   const cutoff = new Date(Date.now() - MANUAL_STATUS_POLL_MS);
   const transactions = await prisma.transaction.findMany({
     where: {
       status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] },
       provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
       providerRef: { not: null },
-      updatedAt: { lte: cutoff },
+      ...(force ? {} : { updatedAt: { lte: cutoff } }),
       metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' },
       NOT: { metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
     }, orderBy: { updatedAt: 'asc' }, take: limit
