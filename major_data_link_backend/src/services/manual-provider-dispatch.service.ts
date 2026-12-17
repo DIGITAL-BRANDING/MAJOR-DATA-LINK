@@ -263,6 +263,43 @@ export function dispatchManualPartnerRequest(id: string, provider: ManualDispatc
   return claimManualDispatch({ source: 'partner', id, provider });
 }
 
+/** Releases only an active dispatch whose previous provider outcome is
+ * explicitly unknown and has no recorded ticket, so an admin can retry or
+ * switch providers after reconciling the previous attempt. */
+export async function authorizeUnknownManualDispatchRetry(source: 'customer' | 'partner', id: string) {
+  const isPartner = source === 'partner';
+  const current = isPartner
+    ? await prisma.partnerTransaction.findUnique({ where: { id } })
+    : await prisma.transaction.findUnique({ where: { id } });
+  const metadata = (current?.metadata as Record<string, unknown> | null) ?? {};
+  const dispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
+  if (!current || current.type !== TransactionType.IDENTITY_SERVICE_REQUEST
+    || (current.status !== TransactionStatus.PENDING && current.status !== TransactionStatus.PROCESSING)
+    || current.provider !== 'manual_dispatching'
+    || dispatch?.status !== 'outcome_unknown'
+    || current.providerRef || typeof metadata.ticket_id === 'string') {
+    throw new ApiError(409, 'This request is not eligible for an uncertain-outcome retry. Reconcile any recorded provider ticket first.', 'MANUAL_RETRY_NOT_ALLOWED');
+  }
+  const service = serviceAndOperational(metadata).service;
+  const history = Array.isArray(metadata.manual_dispatch_history) ? metadata.manual_dispatch_history : [];
+  const updatedMetadata = {
+    ...metadata,
+    manual_dispatch: { ...dispatch, status: 'retry_authorized', authorized_at: new Date().toISOString() },
+    manual_dispatch_history: [...history, { provider: dispatch.provider, status: 'outcome_unknown_retry_authorized', authorized_at: new Date().toISOString(), error: dispatch.error }]
+  } as Prisma.InputJsonValue;
+  const where = {
+    id,
+    status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] },
+    provider: 'manual_dispatching',
+    metadata: { path: ['manual_dispatch', 'status'], equals: 'outcome_unknown' }
+  };
+  const changed = isPartner
+    ? await prisma.partnerTransaction.updateMany({ where, data: { provider: 'manual', metadata: updatedMetadata } })
+    : await prisma.transaction.updateMany({ where, data: { provider: 'manual', metadata: updatedMetadata } });
+  if (changed.count !== 1) throw new ApiError(409, 'Another admin updated this request. Refresh the dispatch queue before retrying.', 'MANUAL_RETRY_RACE');
+  return { service, previousProvider: String(dispatch.provider ?? 'unknown') };
+}
+
 export function dispatchManualRequestAutomatically(source: 'customer' | 'partner', id: string, provider: ManualDispatchProvider, preferredProvider: ManualDispatchProvider) {
   return claimManualDispatch({ source, id, provider, preferredProvider, automatic: true });
 }

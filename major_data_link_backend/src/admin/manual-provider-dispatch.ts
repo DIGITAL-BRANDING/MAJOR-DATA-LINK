@@ -2,7 +2,7 @@ import type { Request, Router } from 'express';
 import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
 import { prisma } from '../lib/prisma.js';
 import { openPII } from '../lib/pii.js';
-import { dispatchManualCustomerRequest, dispatchManualPartnerRequest, manualDispatchProviderConfigured, manualDispatchProviders } from '../services/manual-provider-dispatch.service.js';
+import { authorizeUnknownManualDispatchRetry, dispatchManualCustomerRequest, dispatchManualPartnerRequest, manualDispatchProviderConfigured, manualDispatchProviders } from '../services/manual-provider-dispatch.service.js';
 import type { ManualDispatchProvider } from '../services/manual-provider-dispatch.service.js';
 import { logAdminAction } from './audit.js';
 import type { AdminSessionUser } from './auth.js';
@@ -172,6 +172,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       const inRecovery = row.provider === 'manual_dispatching';
       const dispatched = row.provider === 'techhub' || row.provider === 'abjiktech' || row.provider === 'franceverified' || row.provider === 'hubbu' || row.provider === 'verifyplatform';
       const active = row.status === TransactionStatus.PENDING || row.status === TransactionStatus.PROCESSING;
+      const canRetryUnknown = active && row.provider === 'manual_dispatching' && dispatch?.status === 'outcome_unknown' && !row.providerRef && typeof metadata.ticket_id !== 'string' && !isTin;
       const checkable = active && dispatched && row.provider !== 'hubbu' && (service === 'IPE_CLEARANCE' || service === 'NIN_PERSONALIZATION' || service === 'BVN_RETRIEVAL' || service === 'NIN_DELINKING' || service.startsWith('NIN_VALIDATION_'));
       const canRecover = row.kind === 'partner' && row.provider === 'franceverified' && row.status === TransactionStatus.REVERSED && (service.startsWith('NIN_VALIDATION_') || service === 'IPE_CLEARANCE');
       const dispatchError = typeof dispatch?.error === 'string' ? `<small class="recovery">Last dispatch failed: ${escapeHtml(dispatch.error)}</small>` : '';
@@ -187,7 +188,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
         : dispatched
         ? `<div class="dispatch-status">${statusTag}<small>${escapeHtml(row.provider === 'franceverified' ? 'FranceVerified' : row.provider === 'abjiktech' ? 'AbjikTech' : row.provider === 'hubbu' ? 'Hubbu' : row.provider === 'verifyplatform' ? 'VerifyPlatform' : 'Techhub')} · ${escapeHtml(row.status.toLowerCase())}</small></div>${row.providerRef || metadata.ticket_id ? `<small>Ticket: ${escapeHtml(row.providerRef ?? String(metadata.ticket_id))}</small>` : ''}${reviewActions}${row.provider === 'hubbu' && active ? `<small>Hubbu does not document a status endpoint. Check the Hubbu dashboard, then complete this request from the ${row.kind === 'partner' ? '<a href="/admin/partner-manual-requests">partner request queue</a>' : '<a href="/admin/manual-requests">manual requests</a>'} page.</small>` : ''}${lastUpdate}${canRecover ? `<form method="post" action="/admin/manual-provider-dispatch/recover/${encodeURIComponent(row.id)}" onsubmit="return confirm('This will debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')} again and resume polling the existing FranceVerified ticket. Continue?')"><button type="submit">Restore request · debit ₦${koboToNaira(row.amountKobo).toLocaleString('en-NG')}</button></form>` : ''}${checkable ? `<form method="post" action="/admin/manual-provider-dispatch/status/${row.kind}/${encodeURIComponent(row.id)}"><button type="submit">Check status</button></form>` : ''}${row.kind === 'partner' && active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Progress update for API partner"><button type="submit">Send update</button></form>` : ''}${row.kind === 'partner' && (row.status === TransactionStatus.SUCCESS || row.status === TransactionStatus.FAILED || row.status === TransactionStatus.REVERSED) ? `<form method="post" action="/admin/manual-provider-dispatch/resend-completion/${encodeURIComponent(row.id)}"><button type="submit">${row.status === TransactionStatus.SUCCESS ? 'Resend success update to partner' : 'Resend failure update to partner'}</button></form>` : ''}${row.kind === 'partner' && !active ? `<form method="post" action="/admin/manual-provider-dispatch/update/${encodeURIComponent(row.id)}"><input name="message" required maxlength="1000" placeholder="Completion/update note for API partner"><button type="submit">Send update</button></form>` : ''}`
         : inRecovery
-        ? `<strong class="recovery">Provider may have accepted this request. Reconcile it manually; do not resubmit.</strong><small>State: ${escapeHtml(String(dispatch?.status ?? 'unknown'))}</small>${typeof dispatch?.error === 'string' ? `<small>${escapeHtml(dispatch.error)}</small>` : ''}`
+        ? `<strong class="recovery">Provider may have accepted this request. Reconcile it manually before retrying.</strong><small>State: ${escapeHtml(String(dispatch?.status ?? 'unknown'))}</small>${typeof dispatch?.error === 'string' ? `<small>${escapeHtml(dispatch.error)}</small>` : ''}${canRetryUnknown ? `<form method="post" action="/admin/manual-provider-dispatch/retry-unknown/${row.kind}/${encodeURIComponent(row.id)}" onsubmit="return confirm('Only continue after confirming the previous provider did not process this request. Retrying can create a duplicate if it was accepted. Continue?')"><select name="provider" required><option value="">Choose provider</option>${providerChoices}</select><label><input type="checkbox" name="confirm_unknown" value="yes" required> I confirmed the previous provider did not process it.</label><button type="submit">Retry / choose another provider</button></form><small class="recovery">Use only after confirming the old provider did not accept or process it. No second user/partner wallet debit is made.</small>` : ''}`
         : `<form method="post" action="/admin/manual-provider-dispatch/${row.kind}/${encodeURIComponent(row.id)}"><select name="provider" required><option value="">Choose provider</option>${providerChoices}</select><button type="submit">Send request</button></form>${dispatchError}`;
       const ipe = typeof metadata.ipe_type === 'string' ? `<small>IPE type: ${escapeHtml(metadata.ipe_type.replace(/_/g, ' '))}</small>` : '';
       return `<tr><td>${escapeHtml(row.source)}</td><td><strong>${escapeHtml(service.replace(/_/g, ' '))}</strong>${ipe}<small>${escapeHtml(row.reference)}</small></td><td>${escapeHtml(row.owner)}<small>${escapeHtml(row.email)}</small></td><td class="identifier">${escapeHtml(displayIdentifier(pii))}</td><td>${escapeHtml(row.createdAt.toLocaleString())}</td><td>${form}</td></tr>`;
@@ -211,6 +212,28 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       return res.redirect('/admin/manual-provider-dispatch?flash=Automatic+providers+saved.');
     } catch (error) {
       return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(error instanceof Error ? error.message : 'Could not save automatic providers.')}`);
+    }
+  });
+
+  router.post('/manual-provider-dispatch/retry-unknown/:source(customer|partner)/:id', async (req: Request, res) => {
+    const admin = req.session?.adminUser as AdminSessionUser | undefined;
+    if (!admin) return res.redirect('/admin/login');
+    if (admin.role === 'SUPPORT') return res.status(403).send('Only Finance and Super Admin can retry provider requests.');
+    const source = String(req.params.source) as 'customer' | 'partner';
+    const id = String(req.params.id);
+    const provider = field(req, 'provider') as ManualDispatchProvider;
+    if (field(req, 'confirm_unknown') !== 'yes') return res.redirect('/admin/manual-provider-dispatch?flash=Confirm+that+the+previous+provider+did+not+process+the+request.');
+    if (!['techhub', 'abjiktech', 'franceverified', 'hubbu', 'verifyplatform'].includes(provider)) return res.redirect('/admin/manual-provider-dispatch?flash=Choose+a+valid+provider.');
+    try {
+      const released = await authorizeUnknownManualDispatchRetry(source, id);
+      const result = source === 'customer'
+        ? await dispatchManualCustomerRequest(id, provider)
+        : await dispatchManualPartnerRequest(id, provider);
+      await logAdminAction({ adminId: admin.id, action: 'RETRY_UNCONFIRMED_MANUAL_PROVIDER_REQUEST', targetType: source === 'partner' ? 'PartnerTransaction' : 'Transaction', targetId: id, metadata: { service: released.service, previousProvider: released.previousProvider, provider, ...(result.ticketId ? { ticketId: result.ticketId } : {}) } });
+      return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(`${released.service} retried with ${provider}${result.ticketId ? `. Ticket: ${result.ticketId}` : '.'}`)}`);
+    } catch (error) {
+      const message = error instanceof Error ? error.message : 'Could not retry this provider request.';
+      return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(message)}`);
     }
   });
 
