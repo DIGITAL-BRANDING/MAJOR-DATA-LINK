@@ -302,6 +302,17 @@ async function checkPartnerAsync(params: {
       return { reference: transaction.reference, ticketId: result.ticketId, status: 'pending', response: null };
     }
     await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: nextMetadata } });
+    if (metadata.service === 'NIN_PERSONALIZATION' && !manualDispatch) {
+      const failedMetadata = { ...checkedMetadata, pii: mergeSealedPII(metadata.pii, { response: result.response, check_raw: result.raw }), failure_reason: 'Personalization failed; this service is non-refundable.' } as Prisma.InputJsonValue;
+      await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { status: TransactionStatus.FAILED, metadata: failedMetadata } });
+      await createPartnerRequestUpdate({ transactionId: transaction.id, message: 'Personalization could not be completed. This service is non-refundable.' });
+      const failedTransaction = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
+      void import('./partner-webhook.service.js').then(async ({ enqueuePartnerTransactionWebhook, deliverDuePartnerWebhooks }) => {
+        await enqueuePartnerTransactionWebhook(failedTransaction);
+        await deliverDuePartnerWebhooks(1);
+      }).catch((error) => console.error('[partner-webhooks] personalization failure event could not be queued', transaction.id, error));
+      return { reference: transaction.reference, ticketId: result.ticketId, status: 'failed', response: result.response };
+    }
     await reversePartnerPurchase(transaction.id, 'Verification provider reported a failed result');
     return { reference: transaction.reference, ticketId: result.ticketId, status: 'failed', response: result.response };
   } finally {

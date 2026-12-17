@@ -2061,10 +2061,18 @@ async function checkAsyncServiceStatus(params: {
     return { ticketId: result.ticketId, status: 'success', response: result.response };
   }
 
-  // 'failed' - Techhub auto-refunds their own balance per the docs; we mirror
-  // that on our side by refunding the user's MDL wallet the moment we learn
-  // the outcome (which may be well after the original submit, hence this
-  // living here rather than in submitAsyncService above).
+  // Personalization is non-refundable by upstream policy. Keep it as a
+  // failed transaction without reversing the customer's wallet.
+  if (service === 'NIN_PERSONALIZATION') {
+    await prisma.transaction.update({ where: { id: transaction.id }, data: {
+      status: TransactionStatus.FAILED,
+      metadata: { ...existingMetadata, failure_reason: 'Personalization failed; this service is non-refundable.', pii: mergeSealedPII(existingMetadata.pii, { response: result.response, check_raw: result.raw }) } as Prisma.InputJsonValue
+    } });
+    await notifyUser({ userId: params.userId, type: 'TRANSACTION', title: 'Personalization failed', body: `${transaction.description} could not be completed. This service is non-refundable.`, data: { transactionId: transaction.id, reference: transaction.reference, status: 'failed' }, dedupeKey: `verification:${transaction.id}:failure-no-refund` });
+    return { ticketId: result.ticketId, status: 'failed', response: result.response };
+  }
+
+  // Other async services continue to follow their existing refund policy.
   await prisma.$transaction(async (tx) => {
     await tx.transaction.update({
     where: { id: transaction.id },
