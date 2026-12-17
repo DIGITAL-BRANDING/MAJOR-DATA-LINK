@@ -42,23 +42,23 @@ function Sparkle({ className, Icon, size }: { className: string; Icon: LucideIco
 }
 
 /** Same badge as the app's PromoIllustrationBadge: gold gradient disc, icon, two sparkles. */
-export default function PromoIllustrationBadge({ illustration }: { illustration: PromoIllustrationKey }) {
+export default function PromoIllustrationBadge({ illustration, size = 132 }: { illustration: PromoIllustrationKey; size?: number }) {
   const Main = MAIN_ICON[illustration];
   return (
-    <div className="relative mx-auto" style={{ height: 132, width: 132 }} aria-hidden="true">
+    <div className="relative mx-auto shrink-0" style={{ height: size, width: size }} aria-hidden="true">
       <div
         className="absolute left-1/2 top-1/2 flex -translate-x-1/2 -translate-y-1/2 items-center justify-center rounded-full"
         style={{
-          height: 116,
-          width: 116,
+          height: size * 0.88,
+          width: size * 0.88,
           background: 'linear-gradient(135deg, #F7C948, #A67C1B)',
           boxShadow: '0 10px 24px rgba(212, 175, 55, 0.35)',
         }}
       >
-        <Main size={56} color="#fff" strokeWidth={2} />
+        <Main size={size * 0.42} color="#fff" strokeWidth={2} />
       </div>
-      <Sparkle className="absolute right-2 top-1" Icon={ACCENT_ICON[illustration]} size={22} />
-      <Sparkle className="absolute bottom-2.5 left-0.5" Icon={Sparkles} size={14} />
+      <Sparkle className="absolute right-1 top-0" Icon={ACCENT_ICON[illustration]} size={size * 0.16} />
+      <Sparkle className="absolute bottom-1 left-0" Icon={Sparkles} size={size * 0.1} />
     </div>
   );
 }

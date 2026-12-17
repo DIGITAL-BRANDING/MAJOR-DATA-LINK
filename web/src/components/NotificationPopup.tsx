@@ -98,18 +98,18 @@ export default function NotificationPopup() {
   if (!notice) return null;
   const illustration = isPromoIllustrationKey(notice.image_key) ? notice.image_key : null;
   return (
-    <div className="pointer-events-none fixed inset-x-0 top-0 z-[80] flex justify-center p-3 sm:justify-end sm:p-5" role="presentation">
-      <section className="pointer-events-auto flex max-h-[min(82dvh,46rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl" role="dialog" aria-modal="false" aria-labelledby="notification-title">
-        <header className="flex shrink-0 items-start gap-4 border-b border-slate-100 px-5 py-4 sm:px-6">
-          {illustration && <div className="shrink-0"><PromoIllustrationBadge illustration={illustration} /></div>}
-          <h2 id="notification-title" className="min-w-0 flex-1 pt-1 text-left text-lg font-extrabold leading-6 text-slate-900">{notice.title}</h2>
-          <button type="button" onClick={close} aria-label="Close notification" className="rounded-lg p-2 text-slate-500 hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400">
+    <div className="fixed inset-0 z-[80] flex items-center justify-center overflow-y-auto bg-slate-950/35 p-3 backdrop-blur-[2px] sm:p-6" role="presentation">
+      <section className="my-auto flex max-h-[min(88dvh,52rem)] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-[0_24px_80px_rgba(15,23,42,0.28)]" role="dialog" aria-modal="true" aria-labelledby="notification-title">
+        <header className="flex shrink-0 items-center gap-4 border-b border-slate-100 bg-gradient-to-r from-amber-50/80 to-white px-4 py-4 sm:px-6">
+          {illustration && <PromoIllustrationBadge illustration={illustration} size={64} />}
+          <div className="min-w-0 flex-1"><span className="mb-1 block text-[10px] font-bold uppercase tracking-[0.16em] text-amber-700">K-Tech Solutions · Announcement</span><h2 id="notification-title" className="text-left text-base font-extrabold leading-6 text-slate-900 sm:text-lg">{notice.title}</h2></div>
+          <button type="button" onClick={close} aria-label="Close notification" className="shrink-0 rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 hover:text-slate-900 focus:outline-none focus:ring-2 focus:ring-amber-400">
             <X size={18} />
           </button>
         </header>
-        <div className="overflow-y-auto px-5 py-4 sm:px-6"><NotificationMessage body={notice.body} /></div>
-        <footer className="shrink-0 border-t border-slate-100 px-5 py-3 sm:px-6">
-          <button type="button" onClick={continueFromNotice} className="w-full rounded-xl bg-[#D4AF37] py-3 text-sm font-bold text-white shadow-sm hover:brightness-95 focus:outline-none focus:ring-2 focus:ring-[#F7C948] sm:w-auto sm:min-w-32">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7"><NotificationMessage body={notice.body} /></div>
+        <footer className="flex shrink-0 justify-end border-t border-slate-100 bg-slate-50/80 px-4 py-3 sm:px-6">
+          <button type="button" onClick={continueFromNotice} className="w-full rounded-xl bg-[#D4AF37] px-6 py-3 text-sm font-bold text-white shadow-sm transition hover:brightness-95 focus:outline-none focus:ring-2 focus:ring-[#F7C948] sm:w-auto sm:min-w-32">
             {notice.data && (typeof notice.data.deliveryId === 'string' || typeof notice.data.delivery_id === 'string') ? 'Okay, open My Deliveries' : 'Okay'}
           </button>
         </footer>
