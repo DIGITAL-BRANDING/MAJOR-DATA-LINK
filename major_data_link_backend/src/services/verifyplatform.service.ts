@@ -23,7 +23,9 @@ export class VerifyPlatformService {
     const raw = await response.json().catch(() => ({}));
     const body = record(raw);
     if (!allowFailure && (!response.ok || body.success === false || body.status === 'error')) {
-      throw new ApiError(502, text(body.message) ?? `VerifyPlatform returned HTTP ${response.status}`, 'VERIFYPLATFORM_REQUEST_FAILED');
+      const error = new ApiError(502, text(body.message) ?? `VerifyPlatform returned HTTP ${response.status}`, 'VERIFYPLATFORM_REQUEST_FAILED');
+      Object.assign(error, { providerRaw: raw, providerHttpStatus: response.status });
+      throw error;
     }
     return { body, raw };
   }

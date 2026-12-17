@@ -115,6 +115,13 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
       amount: koboToNaira(tx.amountKobo),
       balance_after: koboToNaira(tx.balanceAfterKobo),
       completion
+      ,...(tx.status === TransactionStatus.FAILED || tx.status === TransactionStatus.REVERSED ? {
+        failure: {
+          message: typeof metadata?.failure_reason === 'string' ? metadata.failure_reason : 'The request could not be completed.',
+          result: (providerResult ? stripEmbeddedSlipArtifacts(providerResult) : null) as Prisma.InputJsonValue,
+          result_endpoint: resultEndpoint
+        }
+      } : {})
     }
   };
 }
@@ -255,7 +262,7 @@ export async function retryFailedPartnerTransactionWebhooks(partnerId: string) {
 /** Repairs a crash between committing a terminal transaction and writing its webhook outbox event. */
 export async function queueMissingPartnerTransactionWebhooks(limit = 100) {
   const rows = await prisma.partnerTransaction.findMany({
-    where: { status: { in: [TransactionStatus.SUCCESS, TransactionStatus.REVERSED] }, partner: { webhookUrl: { not: null } } },
+    where: { status: { in: [TransactionStatus.SUCCESS, TransactionStatus.FAILED, TransactionStatus.REVERSED] }, partner: { webhookUrl: { not: null } } },
     orderBy: { updatedAt: 'asc' }, take: limit
   });
   let queued = 0;

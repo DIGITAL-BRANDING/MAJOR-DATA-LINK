@@ -218,7 +218,16 @@ async function claimManualDispatch(params: { source: 'customer' | 'partner'; id:
     const verifyPlatformSafeRejection = params.provider === 'verifyplatform'
       && error instanceof ApiError
       && error.code === 'VERIFYPLATFORM_REQUEST_FAILED'
-      && /too many requests|rate.?limit|not processed|not been charged|no charge/i.test(message);
+      && /too many requests|rate.?limit|not processed|not been charged|no charge/i.test(message)
+      && (() => {
+        const raw = (error as ApiError & { providerRaw?: unknown }).providerRaw;
+        if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+        const root = raw as Record<string, unknown>;
+        const data = root.data && typeof root.data === 'object' ? root.data as Record<string, unknown> : {};
+        const response = root.response && typeof root.response === 'object' ? root.response as Record<string, unknown> : {};
+        const ticket = root.transaction_id ?? root.ticket_id ?? root.tracking_id ?? data.transaction_id ?? data.ticket_id ?? data.tracking_id ?? response.transaction_id;
+        return !ticket && definitiveProviderRejection(raw);
+      })();
     const definitiveRejection = error instanceof ApiError
       && (error.code === 'MANUAL_PROVIDER_REJECTED' || verifyPlatformSafeRejection);
     if (!accepted && !outcomeUnknown && !definitiveRejection) {

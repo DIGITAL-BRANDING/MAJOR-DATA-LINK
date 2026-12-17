@@ -238,7 +238,7 @@ async function checkPartnerAsync(params: {
   if (manualDispatch?.status === 'submitted') {
     if (failureReview?.status === 'awaiting_admin') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
     const lastChecked = Date.parse(String(metadata.provider_status_checked_at ?? ''));
-    if (Number.isFinite(lastChecked) && Date.now() - lastChecked < 30 * 60_000) return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
+    if (Number.isFinite(lastChecked) && Date.now() - lastChecked < 20 * 60_000) return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
   }
   if (metadata.provider_outcome === 'unconfirmed') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
   const call = params.callByProvider[transaction.provider as VerificationProvider];
@@ -293,13 +293,20 @@ async function checkPartnerAsync(params: {
     }
     if (manualDispatch?.status === 'submitted') {
       const detectedAt = new Date().toISOString();
-      await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: {
+      const failedMetadata = {
         ...checkedMetadata,
-        manual_failure_review: { status: 'awaiting_admin', detected_at: detectedAt },
+        manual_failure_review: { status: 'resolved_no_refund', detected_at: detectedAt, resolution: 'automatic_non_refundable_service' },
+        failure_reason: 'Personalization failed; this service is non-refundable.',
         pii: mergeSealedPII(metadata.pii, { response: result.response, check_raw: result.raw })
-      } as Prisma.InputJsonValue } });
-      await createPartnerRequestUpdate({ transactionId: transaction.id, message: 'The request could not be completed. Our team is reviewing it; no refund decision has been made yet.' });
-      return { reference: transaction.reference, ticketId: result.ticketId, status: 'pending', response: null };
+      } as Prisma.InputJsonValue;
+      await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { status: TransactionStatus.FAILED, metadata: failedMetadata } });
+      await createPartnerRequestUpdate({ transactionId: transaction.id, message: 'Personalization failed. This service is non-refundable; your request is closed.' });
+      const failedTransaction = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
+      void import('./partner-webhook.service.js').then(async ({ enqueuePartnerTransactionWebhook, deliverDuePartnerWebhooks }) => {
+        await enqueuePartnerTransactionWebhook(failedTransaction);
+        await deliverDuePartnerWebhooks(1);
+      }).catch((error) => console.error('[partner-webhooks] personalization failure event could not be queued', transaction.id, error));
+      return { reference: transaction.reference, ticketId: result.ticketId, status: 'failed', response: result.response };
     }
     await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: nextMetadata } });
     if (metadata.service === 'NIN_PERSONALIZATION' && !manualDispatch) {
@@ -343,7 +350,7 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5) {
         { provider: 'techhub', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
         { provider: 'abjiktech', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
         { provider: 'verifyplatform', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
-        { provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] }, updatedAt: { lte: new Date(now - 30 * 60_000) }, metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } }
+        { provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] }, updatedAt: { lte: new Date(now - 20 * 60_000) }, metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } }
       ]
     },
     orderBy: { updatedAt: 'asc' }, take: limit
