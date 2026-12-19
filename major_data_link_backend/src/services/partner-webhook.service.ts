@@ -37,6 +37,34 @@ function providerMessage(value: unknown): string | undefined {
   return best;
 }
 
+// Identity identifiers belong to the submitted request or the status result,
+// while ticket_id identifies the provider job. Keep these distinct in events.
+function personalizationDetails(pii: Record<string, unknown>) {
+  const layers: Record<string, unknown>[] = [pii];
+  const queue: unknown[] = [pii.response, pii.check_raw, pii.user_data, pii.submit_raw];
+  const seen = new Set<unknown>();
+  while (queue.length) {
+    const value = queue.shift();
+    if (!value || typeof value !== 'object' || Array.isArray(value) || seen.has(value)) continue;
+    seen.add(value);
+    const record = value as Record<string, unknown>;
+    layers.push(record);
+    for (const key of ['data', 'result', 'response', 'user_data', 'details']) queue.push(record[key]);
+  }
+  const find = (keys: string[]) => {
+    for (const layer of layers) for (const key of keys) {
+      const value = layer[key];
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    }
+    return undefined;
+  };
+  return {
+    nin: find(['nin', 'NIN', 'national_identification_number']),
+    tracking_id: find(['tracking_id', 'trackingID', 'trackingId', 'tracking_id_number']),
+    message: providerMessage(pii.check_raw) ?? providerMessage(pii.response)
+  };
+}
+
 function compactInlineResult(value: unknown) {
   if (value == null) return { result: null, truncated: false };
   const sanitized = stripEmbeddedSlipArtifacts(value);
@@ -126,6 +154,7 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
   const hasResult = tx.type === TransactionType.IDENTITY_SERVICE_REQUEST && typeof metadata?.service === 'string';
   const service = typeof metadata?.service === 'string' ? metadata.service : '';
   const isPersonalization = service === 'NIN_PERSONALIZATION';
+  const personalization = isPersonalization ? personalizationDetails(pii) : undefined;
   const providerResult = pii.response && typeof pii.response === 'object' ? pii.response : pii.user_data;
   const resultArtifact = findVerificationSlipArtifact(providerResult);
   const resultEndpoint = ticketId && service === 'IPE_CLEARANCE'
@@ -144,7 +173,9 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
       // large slip does not inflate the transactional webhook outbox.
       result: (providerResult ? stripEmbeddedSlipArtifacts(providerResult) : null) as Prisma.InputJsonValue,
       ...(isPersonalization ? {
-        message: providerMessage(providerResult) ?? (tx.status === TransactionStatus.SUCCESS ? 'Personalization completed.' : 'Personalization failed.')
+        message: personalization?.message ?? (tx.status === TransactionStatus.SUCCESS ? 'Personalization completed.' : 'Personalization failed.'),
+        ...(personalization?.nin ? { nin: personalization.nin } : {}),
+        ...(personalization?.tracking_id ? { tracking_id: personalization.tracking_id } : {})
       } : { document_available: Boolean(resultArtifact.pdfBase64 || resultArtifact.pdfUrl) })
     } : {}),
     // VerifyPlatform can include a completed personalization slip. Partners
@@ -169,6 +200,8 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
       ...(typeof metadata?.client_reference === 'string' ? { client_reference: metadata.client_reference } : {}),
       // Allows a consuming app to settle the matching pending provider ticket.
       ...(ticketId ? { ticket_id: ticketId } : {}),
+      ...(personalization?.nin ? { nin: personalization.nin } : {}),
+      ...(personalization?.tracking_id ? { tracking_id: personalization.tracking_id } : {}),
       ...(service ? { service } : {}),
       status: tx.status.toLowerCase(),
       type: tx.type.toLowerCase(),
@@ -177,7 +210,7 @@ function payloadFor(tx: PartnerTransaction, eventId: string) {
       completion
       ,...(tx.status === TransactionStatus.FAILED || tx.status === TransactionStatus.REVERSED ? {
         failure: {
-          message: (isPersonalization ? providerMessage(providerResult) : undefined) ?? (typeof metadata?.failure_reason === 'string' ? metadata.failure_reason : 'The request could not be completed.'),
+          message: personalization?.message ?? (typeof metadata?.failure_reason === 'string' ? metadata.failure_reason : 'The request could not be completed.'),
           result: (providerResult ? stripEmbeddedSlipArtifacts(providerResult) : null) as Prisma.InputJsonValue,
           result_endpoint: resultEndpoint
         }
@@ -249,7 +282,7 @@ export async function resendPartnerTransactionWebhook(tx: PartnerTransaction, fa
     }
     await prisma.partnerWebhookDelivery.update({
       where: { id: delivery.id },
-      data: { status: PartnerWebhookDeliveryStatus.PENDING, attemptCount: 0, nextAttemptAt: new Date(), lockedAt: null, lastError: null, lastResponseStatus: null }
+      data: { status: PartnerWebhookDeliveryStatus.PENDING, attemptCount: 0, nextAttemptAt: new Date(), lockedAt: null, lastError: null, lastResponseStatus: null, payload: payloadFor(tx, (delivery.payload as { id?: string }).id ?? randomUUID()) }
     });
     await deliverDuePartnerWebhooks(1);
     return prisma.partnerWebhookDelivery.findUnique({ where: { id: delivery.id } });
@@ -306,9 +339,13 @@ export async function retryFailedPartnerTransactionWebhooks(partnerId: string) {
       requeued += 1;
       continue;
     }
-    const oldData = (existing.payload as { data?: { ticket_id?: unknown } }).data;
+    const oldData = (existing.payload as { data?: { ticket_id?: unknown; nin?: unknown; tracking_id?: unknown } }).data;
     const missingTicket = typeof oldData?.ticket_id !== 'string' || !oldData.ticket_id;
-    if (existing.status === PartnerWebhookDeliveryStatus.PROCESSING || (existing.status !== PartnerWebhookDeliveryStatus.FAILED && !missingTicket)) continue;
+    const metadata = transaction.metadata as Record<string, unknown> | null;
+    const pii = openPII<Record<string, unknown>>(metadata?.pii) ?? {};
+    const details = metadata?.service === 'NIN_PERSONALIZATION' ? personalizationDetails(pii) : undefined;
+    const missingPersonalizationDetails = Boolean((details?.nin && !oldData?.nin) || (details?.tracking_id && !oldData?.tracking_id));
+    if (existing.status === PartnerWebhookDeliveryStatus.PROCESSING || (existing.status !== PartnerWebhookDeliveryStatus.FAILED && !missingTicket && !missingPersonalizationDetails)) continue;
     const reset = await prisma.partnerWebhookDelivery.updateMany({
       where: { id: existing.id, status: existing.status },
       data: { status: PartnerWebhookDeliveryStatus.PENDING, attemptCount: 0, nextAttemptAt: new Date(), lockedAt: null, deliveredAt: null, lastAttemptAt: null, lastResponseStatus: null, lastError: null, payload: payloadFor(transaction, existing.eventId), signingSecret: sealPII({ secret }) }
