@@ -284,12 +284,14 @@ export async function resendPartnerTransactionWebhook(tx: PartnerTransaction, fa
       where: { id: delivery.id },
       data: { status: PartnerWebhookDeliveryStatus.PENDING, attemptCount: 0, nextAttemptAt: new Date(), lockedAt: null, lastError: null, lastResponseStatus: null, payload: payloadFor(tx, (delivery.payload as { id?: string }).id ?? randomUUID()) }
     });
-    await deliverDuePartnerWebhooks(1);
+    await deliverOne(delivery.id);
     return prisma.partnerWebhookDelivery.findUnique({ where: { id: delivery.id } });
   }
   const eventId = randomUUID();
   await enqueuePartnerWebhookEvent(tx.partnerId, 'transaction.updated', `manual-resend:${tx.id}:${eventId}`, payloadFor(tx, eventId), eventId);
-  await deliverDuePartnerWebhooks(1);
+  const queued = await prisma.partnerWebhookDelivery.findUnique({ where: { eventId }, select: { id: true } });
+  if (!queued) return null;
+  await deliverOne(queued.id);
   return prisma.partnerWebhookDelivery.findUnique({ where: { eventId } });
 }
 

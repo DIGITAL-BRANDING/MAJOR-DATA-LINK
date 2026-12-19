@@ -387,7 +387,10 @@ export function registerManualProviderDispatchRoutes(router: Router) {
       const delivery = await resendPartnerTransactionWebhook(tx);
       if (!delivery) throw new Error('The partner has not configured a webhook URL and secret yet.');
       await logAdminAction({ adminId: admin.id, action: 'RESEND_PROVIDER_RESULT_TO_PARTNER', targetType: 'PartnerTransaction', targetId: id, metadata: { provider: tx.provider, status: tx.status, deliveryStatus: delivery?.status ?? null } });
-      return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(`Result update resent to partner for ${tx.reference}.`)}`);
+      const message = delivery.status === 'DELIVERED'
+        ? `Result update delivered to partner for ${tx.reference}.`
+        : `Result update queued for ${tx.reference}. Delivery status: ${delivery.status}.`;
+      return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(message)}`);
     } catch (error) {
       return res.redirect(`/admin/manual-provider-dispatch?flash=${encodeURIComponent(error instanceof Error ? error.message : 'Could not resend partner completion.')}`);
     }
