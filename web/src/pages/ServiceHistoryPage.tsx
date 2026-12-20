@@ -91,7 +91,7 @@ const GROUPS: Group[] = [
   { id: 'IPE_CLEARANCE', label: 'IPE Clearance', icon: ShieldCheck, match: (i) => i.type === 'identity_service_request' && normaliseService(i) === 'IPE_CLEARANCE' },
   { id: 'NIN_PERSONALIZATION', label: 'NIN Personalization', icon: UserCog, match: (i) => i.type === 'identity_service_request' && normaliseService(i) === 'NIN_PERSONALIZATION' },
   { id: 'NIN_DELINKING', label: 'NIN Delinking', icon: UserCog, match: (i) => i.type === 'identity_service_request' && normaliseService(i) === 'NIN_DELINKING' },
-  { id: 'BVN_RETRIEVAL', label: 'BVN Retrieval', icon: Fingerprint, match: (i) => i.type === 'identity_service_request' && normaliseService(i) === 'BVN_RETRIEVAL' },
+  { id: 'BVN_RETRIEVAL', label: 'BVN Retrieval With Phone Number', icon: Fingerprint, match: (i) => i.type === 'identity_service_request' && normaliseService(i) === 'BVN_RETRIEVAL' },
   { id: 'NIN_MODIFICATION', label: 'NIN Modification', icon: IdCard, match: (i) => i.type === 'nin_modification' },
   { id: 'BVN_MODIFICATION', label: 'BVN Modification', icon: Fingerprint, match: (i) => i.type === 'bvn_modification' },
   { id: 'BVN_LICENSE_ONBOARDING', label: 'BVN License Onboarding', icon: Fingerprint, match: (i) => i.type === 'bvn_license_onboarding' },
