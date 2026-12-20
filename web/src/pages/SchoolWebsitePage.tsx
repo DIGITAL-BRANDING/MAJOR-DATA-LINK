@@ -1,11 +1,61 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { ArrowLeft, Check, ExternalLink, Globe2, Loader2, School, ShieldCheck } from 'lucide-react';
+import { ArrowLeft, Check, ChevronLeft, ChevronRight, ExternalLink, Globe2, Loader2, Pause, Play, School, ShieldCheck } from 'lucide-react';
 import AppShell from '../components/AppShell';
 import { PinConfirmDialog } from '../components/PinConfirmDialog';
 import { api, ApiError } from '../lib/api';
 
-const DEMO_URL = 'https://edutracng.netlify.app/';
+const DEMO_URL = 'https://edutrac.k-tech.com.ng/';
+const EDUTRAC_SLIDES = [
+  { image: 'overview', title: 'Your school, connected', description: 'Bring admissions, attendance, fees and results together in one easy to use school management platform.' },
+  { image: 'school-life', title: 'More time for teaching', description: 'Move away from stacks of paperwork and give your school team a clearer way to manage daily work.' },
+  { image: 'features', title: 'Tools for every school workflow', description: 'Manage student and staff records, fee collection, report cards, attendance and digital learning from one place.' },
+  { image: 'portals', title: 'A portal for every role', description: 'Give administrators, teachers, students and parents focused access to the information they need.' },
+  { image: 'login', title: 'A welcoming school portal', description: 'A simple sign in experience helps each member of the school community reach their own workspace.' },
+  { image: 'dashboard', title: 'School management at a glance', description: 'See key metrics and quick actions on the admin dashboard to keep daily school operations moving.' },
+  { image: 'analytics', title: 'Understand school activity', description: 'Review activity and student distribution with clear charts that support planning and reporting.' },
+  { image: 'school-site', title: 'A website for your school', description: 'Present your school to families with a dedicated site for admissions, school information and portal access.' }
+] as const;
+
+function EduTracShowcase() {
+  const [index, setIndex] = useState(0);
+  const [playing, setPlaying] = useState(() => !window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
+  useEffect(() => {
+    if (!playing || hovered || focused) return;
+    const timer = window.setInterval(() => setIndex((current) => (current + 1) % EDUTRAC_SLIDES.length), 6000);
+    return () => window.clearInterval(timer);
+  }, [playing, hovered, focused]);
+  const move = (direction: number) => setIndex((current) => (current + direction + EDUTRAC_SLIDES.length) % EDUTRAC_SLIDES.length);
+  const slide = EDUTRAC_SLIDES[index];
+  return <section className="mt-6 overflow-hidden rounded-3xl border border-parchment-line bg-white shadow-sm" aria-label="EduTrac showcase" aria-roledescription="carousel"
+    onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+    <div className="bg-gradient-to-r from-[#063c2d] to-[#08754d] px-5 py-5 text-white sm:px-7">
+      <p className="text-xs font-bold uppercase tracking-[0.18em] text-emerald-200">EduTrac showcase</p>
+      <h2 className="mt-1 font-display text-2xl font-bold">See your school in action</h2>
+    </div>
+    <div className="relative aspect-[1350/617] overflow-hidden bg-slate-900">
+      {EDUTRAC_SLIDES.map((item, position) => <img key={item.image} src={`/edutrac/${item.image}.png`} alt={position === index ? item.title : ''} aria-hidden={position !== index}
+        className={`absolute inset-0 h-full w-full object-contain transition-opacity duration-700 motion-reduce:transition-none ${position === index ? 'opacity-100' : 'opacity-0'}`} />)}
+    </div>
+    <div className="p-5 sm:p-7">
+      <div aria-live={playing && !hovered && !focused ? 'off' : 'polite'} aria-atomic="true">
+        <p className="text-xs font-bold uppercase tracking-wider text-emerald-700">Slide {index + 1} of {EDUTRAC_SLIDES.length}</p>
+        <h3 className="mt-2 font-display text-xl font-bold text-ink sm:text-2xl">{slide.title}</h3>
+        <p className="mt-2 max-w-3xl text-sm leading-6 text-ink-600">{slide.description}</p>
+      </div>
+      <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="flex flex-wrap gap-1" aria-label="Choose slide">{EDUTRAC_SLIDES.map((item, position) => <button key={item.image} type="button" onClick={() => setIndex(position)} aria-label={`Go to ${item.title}`} aria-current={position === index ? 'true' : undefined} className="rounded-full p-2 focus-visible:outline-2 focus-visible:outline-emerald-700"><span className={`block h-2.5 rounded-full transition-all ${position === index ? 'w-6 bg-emerald-700' : 'w-2.5 bg-slate-300'}`}/></button>)}</div>
+        <div className="flex items-center gap-2">
+          <button type="button" onClick={() => setPlaying(!playing)} aria-label={playing ? 'Pause slideshow' : 'Play slideshow'} className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100">{playing ? <Pause size={17}/> : <Play size={17}/>}</button>
+          <button type="button" onClick={() => move(-1)} aria-label="Previous slide" className="rounded-lg border border-slate-200 p-2 text-slate-700 hover:bg-slate-100"><ChevronLeft size={20}/></button>
+          <button type="button" onClick={() => move(1)} aria-label="Next slide" className="rounded-lg bg-emerald-700 p-2 text-white hover:bg-emerald-800"><ChevronRight size={20}/></button>
+        </div>
+      </div>
+    </div>
+  </section>;
+}
 type Plan = { plan: 'MONTHLY' | 'TERMLY' | 'ANNUAL'; label: string; months: number; unit_price: number; is_active: boolean };
 type Subscription = { id: string; reference: string; plan: string; status: string; amount: number; created_at: string; starts_at: string | null; expires_at: string | null };
 const money = (amount: number) => `₦${amount.toLocaleString('en-NG', { maximumFractionDigits: 2 })}`;
@@ -83,6 +133,7 @@ export default function SchoolWebsitePage() {
         </div><div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-white/10 text-gold-300"><Globe2 size={32}/></div></div>
       </header>
 
+      <EduTracShowcase />
       <section className="mt-6 rounded-2xl border border-parchment-line bg-parchment p-4 sm:p-6">
         <div className="flex flex-wrap items-end justify-between gap-3"><div><h2 className="font-display text-xl font-bold text-ink">See the sample</h2><p className="mt-1 text-sm text-ink-600">EduTrac’s live sample opens here when the provider allows embedded previews.</p></div><a href={DEMO_URL} target="_blank" rel="noopener noreferrer" className="inline-flex items-center gap-1.5 text-sm font-bold text-gold-700">Open in new tab <ExternalLink size={14}/></a></div>
         <div className="mt-4 overflow-hidden rounded-xl border border-parchment-line bg-white"><iframe title="EduTrac School Management System sample" src={DEMO_URL} loading="lazy" referrerPolicy="strict-origin-when-cross-origin" className="h-[420px] w-full border-0" /></div>
