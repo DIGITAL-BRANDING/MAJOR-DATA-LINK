@@ -176,8 +176,9 @@ async function loadPartnerPricingServices(): Promise<ServiceRow[]> {
 function renderPage(admin: AdminSessionUser, services: ServiceRow[], partners: Array<{ id: string; businessName: string; email: string; enterpriseOfferCode: string | null }>, partnerId: string, overrides: Map<string, number>, serviceAccess: Map<string, boolean>, notice: { type: 'success' | 'error'; message: string } | null) {
   const escape = (value: string) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
   const rows = services.map((service) => {
-    const current = service.partner_selling_price ?? service.selling_price ?? service.provider_cost;
-    const source = service.partner_selling_price !== null ? 'Partner price set' : service.selling_price !== null ? 'Using retail fallback' : 'Using provider-cost fallback';
+    const override = overrides.get(service.service);
+    const current = override ?? service.partner_selling_price ?? service.selling_price ?? service.provider_cost;
+    const source = override !== undefined ? 'This partner price set' : service.partner_selling_price !== null ? 'Using shared partner rate' : service.selling_price !== null ? 'Using retail fallback' : 'Using provider-cost fallback';
     return `<tr><td><input type="checkbox" name="selected_${escape(service.service)}" aria-label="Select ${escape(service.label)}"></td><td><b>${escape(service.label)}</b><div class="muted">${escape(service.service)} · ${escape(service.provider)}${service.is_active ? '' : ' · <span class="inactive">inactive</span>'}</div></td><td>₦${service.provider_cost.toFixed(2)}</td><td><b>₦${current.toFixed(2)}</b><div class="muted">${Math.round(current * 100)} kobo · ${source}</div></td></tr>`;
   }).join('');
   const partnerOptions = partners.map((partner) => `<option value="${escape(partner.id)}" ${partner.id === partnerId ? 'selected' : ''}>${escape(partner.businessName)} — ${escape(partner.email)}</option>`).join('');
