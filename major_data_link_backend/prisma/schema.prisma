@@ -661,6 +661,7 @@ model ResultPinInventory {
   sourceReference    String?
   status             String   @default("AVAILABLE")
   soldToUserId       String?
+  soldToPartnerId    String?
   transactionId      String?  @unique
   addedByAdminId     String?
   soldAt             DateTime?
@@ -669,6 +670,7 @@ model ResultPinInventory {
 
   @@index([examType, status, createdAt])
   @@index([soldToUserId, createdAt])
+  @@index([soldToPartnerId, createdAt])
 }
 enum TicketStatus {
   OPEN

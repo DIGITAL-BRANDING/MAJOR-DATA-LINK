@@ -13,7 +13,7 @@ const TYPE_LABELS: Record<string, string> = {
   AIRTIME_PURCHASE: 'Airtime',
   ELECTRICITY_PURCHASE: 'Electricity',
   CABLE_PURCHASE: 'Cable TV',
-  RESULT_PIN: 'Result PINs (WAEC/NECO/NABTEB)',
+  RESULT_PIN: 'Result PINs (WAEC/NECO/NABTEB/NBAIS)',
   SMS: 'SMS',
   NIN_VERIFICATION: 'NIN Verification',
   BVN_VERIFICATION: 'BVN Verification',

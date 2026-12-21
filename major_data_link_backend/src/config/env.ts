@@ -51,6 +51,7 @@ const EnvSchema = z.object({
   RESULT_PIN_WAEC_DEFAULT_PRICE_NAIRA: z.coerce.number().positive().default(5150),
   RESULT_PIN_NECO_DEFAULT_PRICE_NAIRA: z.coerce.number().positive().default(2150),
   RESULT_PIN_NABTEB_DEFAULT_PRICE_NAIRA: z.coerce.number().positive().default(900),
+  RESULT_PIN_NBAIS_DEFAULT_PRICE_NAIRA: z.coerce.number().positive().default(900),
   // Percentage deducted from every successful wallet funding, regardless of
   // gateway. Set to 0 to disable the fee; changing this environment value and
   // redeploying is all that is needed to change the rate.

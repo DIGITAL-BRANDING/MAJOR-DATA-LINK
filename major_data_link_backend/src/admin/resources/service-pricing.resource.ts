@@ -61,7 +61,7 @@ function applyNairaOverrides(payload: Record<string, unknown>) {
 
 /**
  * Admin page for the ServicePricing table - covers BOTH Techhub's NIN/BVN
- * verification services and locally-stocked WAEC/NECO/NABTEB result-pin services
+ * verification services and locally-stocked WAEC/NECO/NABTEB/NBAIS result-pin services
  * (distinguished by the `provider` column). Until this resource existed,
  * there was no AdminJS UI for either: rows were only readable/editable via
  * the raw `GET/PATCH /api/admin/service-prices` API, which is why prices
@@ -155,7 +155,7 @@ export const servicePricingResource: ResourceWithOptions = {
     properties: {
       provider: {
         description:
-          'Which source fulfils this service: "techhub" or "franceverified" for NIN/BVN verification services, and "inventory" for WAEC/NECO/NABTEB result PINs. Result PIN stock is added from the Result PIN Stock admin page.'
+          'Which source fulfils this service: "techhub" or "franceverified" for NIN/BVN verification services, and "inventory" for WAEC/NECO/NABTEB/NBAIS result tokens. Result PIN stock is added from the Result PIN Stock admin page.'
       },
       providerCostKobo: {
         isDisabled: true,

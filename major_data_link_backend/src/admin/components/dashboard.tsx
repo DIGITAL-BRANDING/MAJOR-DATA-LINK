@@ -61,7 +61,7 @@ const quickLinks: QuickLink[] = [
   { label: 'Provider Ledger', description: 'Provider balances, settlements & adjustments', href: `${ADMIN_ROOT_PATH}/provider-ledger`, icon: 'Repeat' },
   { label: 'Provider Reconciliation', description: 'Resolve provider transactions still processing', href: `${ADMIN_ROOT_PATH}/provider-reconciliation`, icon: 'AlertTriangle' },
   { label: 'Data Plan Pricing', description: 'Set prices for data plans', resourceId: 'DataPlanPricing', icon: 'ShoppingCart' },
-  { label: 'Result PIN Stock', description: 'Add prepaid WAEC, NECO and NABTEB PINs', href: `${ADMIN_ROOT_PATH}/result-pin-stock`, icon: 'Package' },
+  { label: 'Result PIN Stock', description: 'Add prepaid WAEC, NECO, NABTEB and NBAIS tokens', href: `${ADMIN_ROOT_PATH}/result-pin-stock`, icon: 'Package' },
   { label: 'Partner Pricing', description: 'Set API-partner-only prices', href: `${ADMIN_ROOT_PATH}/partner-pricing`, icon: 'DollarSign' },
   { label: 'Partner Applications', description: 'Review enterprise API applications and approve or reject access', href: `${ADMIN_ROOT_PATH}/partner-applications?status=PENDING_REVIEW`, icon: 'ClipboardCheck' },
   { label: 'Partner Lookup', description: 'Check partner wallet, usage and funding', href: `${ADMIN_ROOT_PATH}/partner-lookup`, icon: 'Search' },

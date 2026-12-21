@@ -15,7 +15,7 @@ function idempotencyKeyFrom(req: Request) {
 
 function parseExam(value: string): ExamPinType {
   const exam = value.toUpperCase();
-  if (exam === 'WAEC' || exam === 'NECO' || exam === 'NABTEB') return exam;
+  if (exam === 'WAEC' || exam === 'NECO' || exam === 'NABTEB' || exam === 'NBAIS') return exam;
   throw new Error(`Unsupported exam type: ${value}`);
 }
 

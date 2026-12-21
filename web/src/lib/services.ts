@@ -173,12 +173,12 @@ export const SERVICES: ServiceItem[] = [
   },
   {
     label: 'Result Checkers',
-    description: 'Buy WAEC, NECO or NABTEB result checker PINs.',
+    description: 'Buy WAEC, NECO, NABTEB or NBAIS result checker tokens.',
     icon: GraduationCap,
     route: '/result-checkers',
     tint: 'bronze',
     implemented: true,
-    statusKey: ['WAEC_PIN', 'NECO_PIN', 'NABTEB_PIN'],
+    statusKey: ['WAEC_PIN', 'NECO_PIN', 'NABTEB_PIN', 'NBAIS_PIN'],
   },
   {
     label: 'JAMB Services',

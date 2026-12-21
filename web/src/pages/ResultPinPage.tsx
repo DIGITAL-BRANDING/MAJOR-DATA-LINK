@@ -9,7 +9,7 @@ import { EXAM_RESULT_SITES, isCheckableExam } from '../lib/exam-result-sites';
 
 type ResultCard = { pin: string; serial: string };
 
-export default function ResultPinPage({ exam }: { exam: 'WAEC' | 'NECO' | 'NABTEB' }) {
+export default function ResultPinPage({ exam }: { exam: 'WAEC' | 'NECO' | 'NABTEB' | 'NBAIS' }) {
   const nav = useNavigate();
   const [quantity, setQuantity] = useState(1);
   const [price, setPrice] = useState<number>();
@@ -63,6 +63,7 @@ export default function ResultPinPage({ exam }: { exam: 'WAEC' | 'NECO' | 'NABTE
 
   const total = (price ?? 0) * quantity;
   const neco = exam === 'NECO';
+  const tokenBased = exam === 'NECO' || exam === 'NBAIS';
   const checkableExam = isCheckableExam(exam) ? exam : null;
 
   function openChecker() {
@@ -74,16 +75,16 @@ export default function ResultPinPage({ exam }: { exam: 'WAEC' | 'NECO' | 'NABTE
     <AppShell>
       <button onClick={() => nav('/result-checkers')} className="text-sm font-semibold text-ink-600">← Result Checkers</button>
       <main className={`mx-auto mt-5 ${tab === 'check' ? 'max-w-4xl' : 'max-w-lg'} rounded-2xl border border-parchment-line bg-parchment p-6`}>
-        <h1 className="font-display text-2xl font-bold text-ink">Buy {exam} {neco ? 'Token' : 'PIN'}</h1>
+        <h1 className="font-display text-2xl font-bold text-ink">Buy {exam} {tokenBased ? 'Token' : 'PIN'}</h1>
         {checkableExam && (
           <div role="tablist" aria-label={`${exam} options`} className="result-pin-actions mt-4 grid grid-cols-2 gap-1 rounded-xl bg-cream p-1 text-sm font-bold">
-            <button type="button" role="tab" aria-selected={tab === 'cards'} onClick={() => setTab('cards')} className={`rounded-lg py-2.5 ${tab === 'cards' ? 'bg-gold-500 text-ink shadow-sm' : 'text-ink-600'}`}>{cards.length > 0 ? 'Cards' : `Buy ${neco ? 'token' : 'PIN'}`}</button>
+            <button type="button" role="tab" aria-selected={tab === 'cards'} onClick={() => setTab('cards')} className={`rounded-lg py-2.5 ${tab === 'cards' ? 'bg-gold-500 text-ink shadow-sm' : 'text-ink-600'}`}>{cards.length > 0 ? 'Cards' : `Buy ${tokenBased ? 'token' : 'PIN'}`}</button>
             <button type="button" role="tab" aria-selected={tab === 'check'} onClick={openChecker} className={`rounded-lg py-2.5 ${tab === 'check' ? 'bg-gold-500 text-ink shadow-sm' : 'text-ink-600'}`}>Check result</button>
           </div>
         )}
         <div className={tab === 'check' ? 'hidden' : undefined}>
         <div className="mt-4 rounded-xl bg-cream p-4">
-          <span className="font-body text-xs text-ink-600">Price per {neco ? 'token' : 'PIN'}</span>
+          <span className="font-body text-xs text-ink-600">Price per {tokenBased ? 'token' : 'PIN'}</span>
           <p className="font-mono text-xl font-bold text-gold-700">{price === undefined ? 'Loading…' : `₦${price.toLocaleString()}`}</p>
         </div>
         <form onSubmit={prepare} className="mt-4 space-y-4">
@@ -96,13 +97,13 @@ export default function ResultPinPage({ exam }: { exam: 'WAEC' | 'NECO' | 'NABTE
         {message && <p role="status" className="mt-4 rounded-xl bg-success-500/10 p-4 text-sm">{message}</p>}
 
         {cards.length > 0 && (
-          <section aria-label={`${exam} result ${neco ? 'token' : 'PIN'} cards`} className="mt-5 space-y-4">
+          <section aria-label={`${exam} result ${tokenBased ? 'token' : 'PIN'} cards`} className="mt-5 space-y-4">
             {cards.map((card, index) => (
               <article key={`${card.pin}-${index}`} className={neco ? 'result-pin-print-surface relative overflow-hidden rounded-2xl border border-amber-200 p-5 text-ink shadow-sm' : 'result-pin-print-surface rounded-2xl border border-parchment-line bg-white p-5 text-ink'} style={neco ? { background: 'linear-gradient(115deg,#f2b18b 0%,#f5d29a 52%,#b8df8c 100%)', printColorAdjust: 'exact' } : undefined}>
                 <div className="flex items-start justify-between gap-3">
                   <div>
                     <p className="text-xs font-bold uppercase tracking-[0.16em] text-ink-600">K-Tech Solutions</p>
-                    <h2 className="mt-1 font-display text-lg font-bold">{exam} Result {neco ? 'Token' : 'Checker PIN'}</h2>
+                    <h2 className="mt-1 font-display text-lg font-bold">{exam} Result {tokenBased ? 'Token' : 'Checker PIN'}</h2>
                   </div>
                   {neco && <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-white/80 bg-emerald-700 text-center text-[9px] font-black leading-tight text-white shadow">NECO<br />TOKEN</div>}
                 </div>
@@ -116,7 +117,7 @@ export default function ResultPinPage({ exam }: { exam: 'WAEC' | 'NECO' | 'NABTE
             {checkableExam && (
               <button type="button" onClick={openChecker} className="result-pin-actions w-full rounded-xl border-2 border-gold-500 bg-white py-3 font-semibold text-ink">Check {exam} result now →</button>
             )}
-            <button type="button" onClick={() => window.print()} className="result-pin-actions flex w-full items-center justify-center gap-2 rounded-xl bg-gold-500 py-3 font-semibold"><Printer size={17} /> Print {neco ? 'card' : 'PIN'}</button>
+            <button type="button" onClick={() => window.print()} className="result-pin-actions flex w-full items-center justify-center gap-2 rounded-xl bg-gold-500 py-3 font-semibold"><Printer size={17} /> Print {tokenBased ? 'card' : 'PIN'}</button>
           </section>
         )}
         </div>

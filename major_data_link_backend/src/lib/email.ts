@@ -218,7 +218,7 @@ const WELCOME_SERVICE_GROUPS: { title: string; items: string[] }[] = [
   { title: 'Identity & verification', items: ['NIN verification and slips (by NIN or phone number)', 'BVN verification, retrieval, modification and licence services', 'IPE clearance, NIN validation, personalization and modifications'] },
   { title: 'Business & documents', items: ['CAC registration and verification', 'TIN certificate and SCUML registration', 'Newspaper publication and birth attestation'] },
   { title: 'Everyday payments', items: ['Mobile data, airtime and airtime-to-cash', 'Cable TV and electricity bills', 'Bulk SMS'] },
-  { title: 'Education', items: ['JAMB services', 'WAEC, NECO and NABTEB result checker PINs'] }
+  { title: 'Education', items: ['JAMB services', 'WAEC, NECO, NABTEB and NBAIS result checker tokens'] }
 ];
 
 /** "SUNUSI" / "sunusi" -> "Sunusi"; a mixed-case name is left exactly as typed. */

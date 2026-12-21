@@ -12,6 +12,7 @@ import {
   Copy,
   FileText,
   Fingerprint,
+  GraduationCap,
   Hourglass,
   KeyRound,
   Landmark,
@@ -29,6 +30,7 @@ const SECTIONS = [
   { id: 'auth', key: 'auth' },
   { id: 'wallet', key: 'wallet' },
   { id: 'data-airtime', key: 'dataAirtime' },
+  { id: 'result-pins', key: 'resultPins' },
   { id: 'nin', key: 'nin' },
   { id: 'bvn', key: 'bvn' },
   { id: 'async', key: 'async' },
@@ -155,6 +157,43 @@ export default function PartnerApiDocsPage() {
           <Callout>
             <Trans i18nKey="partnerPortal.docs.dataAirtime.pendingNote" components={{ code: <code /> }} />
           </Callout>
+        </Section>
+
+        <Section id="result-pins" icon={GraduationCap} title={t('partnerPortal.docs.sections.resultPins')}>
+          <p className="text-slate-600">Buy prepaid WAEC, NECO, NABTEB and NBAIS result-checker cards from your partner wallet. PINs and serial numbers are returned only after a successful stock allocation.</p>
+          <Callout>This service requires Full API access. Purchases are debited from your partner wallet, and each request can buy from 1 to 10 cards.</Callout>
+          <EndpointCard method="GET" path="/result-pins/prices" title="List result-checker prices and stock" icon={GraduationCap}>
+            <p className="text-sm text-slate-600">Prices reflect your partner account rate. <code>in_stock</code> is the quantity available at the time of the request. An inactive service cannot be purchased.</p>
+            <ResponseExample json={`{
+  "status": true,
+  "data": [
+    { "exam_type": "WAEC", "service": "WAEC_PIN", "label": "WAEC Result Checker PIN", "unit_price": 5150, "in_stock": 24, "is_active": true },
+    { "exam_type": "NECO", "service": "NECO_PIN", "label": "NECO Result Checker Token", "unit_price": 2150, "in_stock": 9, "is_active": true },
+    { "exam_type": "NABTEB", "service": "NABTEB_PIN", "label": "NABTEB Result Checker PIN", "unit_price": 900, "in_stock": 3, "is_active": true },
+    { "exam_type": "NBAIS", "service": "NBAIS_PIN", "label": "NBAIS Result Checker Token", "unit_price": 900, "in_stock": 5, "is_active": true }
+  ]
+}`} />
+          </EndpointCard>
+          <EndpointCard method="POST" path="/result-pins/:exam/purchase" title="Purchase result-checker token(s)" icon={GraduationCap} rateNote="30/min">
+            <p className="text-sm text-slate-600">Replace <code>:exam</code> with <code>WAEC</code>, <code>NECO</code>, <code>NABTEB</code> or <code>NBAIS</code>. Each purchase requires a unique <code>Idempotency-Key</code>. Reuse that same key only when retrying the same order.</p>
+            <ParamsTable rows={[{ name: 'quantity', type: 'integer', required: true, desc: 'Number of cards to buy, from 1 to 10' }]} />
+            <ResponseExample title="Successful purchase" json={`{
+  "status": true,
+  "message": "Purchase successful",
+  "data": {
+    "reference": "MDL-1797790000000-AB12CD34",
+    "exam_type": "NBAIS",
+    "quantity": 2,
+    "unit_price": 900,
+    "amount": 1800,
+    "pins": ["1234-5678-9012", "2345-6789-0123"],
+    "serials": ["NBAIS-001", "NBAIS-002"],
+    "balance_after": 43450
+  }
+}`} />
+            <Callout>Keep the PIN response private and show it only to the partner account that submitted the purchase. The API never returns stocked PINs through the price endpoint.</Callout>
+            <p className="text-sm text-slate-600">If there is not enough stock, the API returns HTTP 409 with <code>RESULT_PIN_OUT_OF_STOCK</code> and reverses the wallet debit. A blank item in <code>serials</code> means that card did not have a serial number.</p>
+          </EndpointCard>
         </Section>
 
         <Section id="nin" icon={Fingerprint} title={t('partnerPortal.docs.sections.nin')}>

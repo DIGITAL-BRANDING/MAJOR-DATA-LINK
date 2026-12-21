@@ -45,6 +45,7 @@ import { CAC_TYPES, type CacApplicantDetails } from '../services/cac.service.js'
 import { GEO_POLITICAL_ZONES } from '../services/bvn-license-onboarding.service.js';
 import { JAMB_SERVICES } from './jamb.routes.js';
 import { getTinPrice, TIN_DOCUMENT_MAX_BASE64_LENGTH, type TinSubmission } from '../services/tin.service.js';
+import { getPartnerResultPinPrices, purchasePartnerResultPin, type ExamPinType } from '../services/result-pin.service.js';
 
 export const partnerApiRoutes = Router();
 
@@ -287,6 +288,40 @@ partnerApiRoutes.get('/transactions', async (req, res) => {
 // take the full-API entitlement away.
 partnerApiRoutes.use('/data', requirePartnerApiTier('FULL_API'));
 partnerApiRoutes.use('/airtime', requirePartnerApiTier('FULL_API'));
+partnerApiRoutes.use('/result-pins', requirePartnerApiTier('FULL_API'));
+
+partnerApiRoutes.get('/result-pins/prices', async (req, res) => {
+  const prices = await getPartnerResultPinPrices(req.partner!.id);
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: true, data: prices });
+});
+
+partnerApiRoutes.post('/result-pins/:exam/purchase', purchaseLimiter, async (req, res) => {
+  const rawExam = Array.isArray(req.params.exam) ? req.params.exam[0] : req.params.exam;
+  const examValue = rawExam.toUpperCase();
+  if (!['WAEC', 'NECO', 'NABTEB', 'NBAIS'].includes(examValue)) {
+    throw new ApiError(422, 'exam must be WAEC, NECO, NABTEB, or NBAIS', 'INVALID_EXAM_TYPE');
+  }
+  const examType = examValue as ExamPinType;
+  const body = z.object({ quantity: z.coerce.number().int().min(1).max(10) }).parse(req.body);
+  const result = await purchasePartnerResultPin({
+    partnerId: req.partner!.id,
+    examType,
+    quantity: body.quantity,
+    idempotencyKey: idempotencyKeyFrom(req)
+  });
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: true, message: result.message, data: {
+    reference: result.reference,
+    exam_type: result.examType,
+    quantity: result.quantity,
+    unit_price: result.unitPrice,
+    amount: result.amount,
+    pins: result.pins,
+    serials: result.serials,
+    balance_after: result.balanceAfter
+  } });
+});
 
 partnerApiRoutes.get('/data/plans/:network/categories', async (req, res) => {
   const provider = await activeDataAirtimeProvider();

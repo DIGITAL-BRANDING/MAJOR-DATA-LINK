@@ -348,6 +348,7 @@ const ha = {
         auth: 'Authentication',
         wallet: 'Wallet & Funding',
         dataAirtime: 'Data & Airtime',
+        resultPins: 'Exam Tokens',
         nin: 'NIN Slips',
         bvn: 'BVN Slips',
         identity: 'Identity & Manual Services',

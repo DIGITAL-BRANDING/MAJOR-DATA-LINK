@@ -153,7 +153,7 @@ const TXT = {
     navDashboard: 'Dashboard',
     heroTitle: 'Welcome to K-Tech Solutions',
     heroDesc:
-      'We offer reliable and fast digital solutions — Data, Airtime, BVN/NIN verification, and WAEC/NECO/NABTEB result checking. Contact us today for seamless online service delivery.',
+      'We offer reliable and fast digital solutions — Data, Airtime, BVN/NIN verification, and WAEC/NECO/NABTEB/NBAIS result checking. Contact us today for seamless online service delivery.',
     heroWhatsapp: 'Contact Us On WhatsApp',
     heroGetStarted: 'Get Started',
     heroSignup: 'Sign Up',
@@ -169,7 +169,7 @@ const TXT = {
     trustPartners: 'Active API partners',
     footerLiveChat: 'Live Chat Support',
     heroSlides: [
-      { dark: 'RESULT', accent: 'CHECKERS', desc: 'Buy WAEC, NECO and NABTEB result PINs, JAMB e-PIN, JAMB Admission Letter and JAMB Reprint services, delivered in minutes.' },
+      { dark: 'RESULT', accent: 'CHECKERS', desc: 'Buy WAEC, NECO, NABTEB and NBAIS result tokens, JAMB e-PIN, JAMB Admission Letter and JAMB Reprint services, delivered in minutes.' },
       { dark: 'NIN & BVN', accent: 'SERVICES', desc: 'Verify NIN and BVN, generate slips, and request CAC registration or a TIN certificate. Fast, secure, paid from your wallet.' },
       { dark: 'DATA & AIRTIME', accent: 'TOPUP', desc: 'Instant airtime topup and cheap data for all networks. Fund your wallet by bank transfer, any time.' },
       { dark: 'CAC', accent: 'SERVICES', desc: 'Register your business name with the CAC from your wallet. Sole proprietorship and partnership registrations, completed by our team and delivered to your Deliveries.' },

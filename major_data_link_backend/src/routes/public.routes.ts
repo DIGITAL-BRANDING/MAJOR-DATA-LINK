@@ -6,7 +6,7 @@ import { listAllServiceStatuses } from '../lib/service-status.js';
 
 export const publicRoutes = Router();
 
-const RESULT_EXAM_TYPES: ExamPinType[] = ['WAEC', 'NECO', 'NABTEB'];
+const RESULT_EXAM_TYPES: ExamPinType[] = ['WAEC', 'NECO', 'NABTEB', 'NBAIS'];
 
 /**
  * Deliberately NOT behind requireAuth — this exists so the marketing

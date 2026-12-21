@@ -1,4 +1,4 @@
-import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
+import { Prisma, TransactionStatus, TransactionType, type PartnerTransaction } from '@prisma/client';
 import { env } from '../config/env.js';
 import { koboToNaira } from '../lib/money.js';
 import { decryptPII } from '../lib/pii-encryption.js';
@@ -7,12 +7,15 @@ import { openPII, sealPII } from '../lib/pii.js';
 import { prisma } from '../lib/prisma.js';
 import { ApiError } from '../middleware/error.js';
 import { debitWallet, refundWallet } from './wallet.service.js';
+import { debitPartnerWallet, reversePartnerPurchase } from './partner-wallet.service.js';
+import { resolvePartnerServicePrice } from './partner-service-pricing.service.js';
 
-export type ExamPinType = 'WAEC' | 'NECO' | 'NABTEB';
+export type ExamPinType = 'WAEC' | 'NECO' | 'NABTEB' | 'NBAIS';
 const DEFAULTS: Record<ExamPinType, { service: string; label: string; price: number }> = {
   WAEC: { service: 'WAEC_PIN', label: 'WAEC Result Checker PIN', price: env.RESULT_PIN_WAEC_DEFAULT_PRICE_NAIRA },
   NECO: { service: 'NECO_PIN', label: 'NECO Result Checker Token', price: env.RESULT_PIN_NECO_DEFAULT_PRICE_NAIRA },
-  NABTEB: { service: 'NABTEB_PIN', label: 'NABTEB Result Checker PIN', price: env.RESULT_PIN_NABTEB_DEFAULT_PRICE_NAIRA }
+  NABTEB: { service: 'NABTEB_PIN', label: 'NABTEB Result Checker PIN', price: env.RESULT_PIN_NABTEB_DEFAULT_PRICE_NAIRA },
+  NBAIS: { service: 'NBAIS_PIN', label: 'NBAIS Result Checker Token', price: env.RESULT_PIN_NBAIS_DEFAULT_PRICE_NAIRA }
 };
 function priceToKobo(amount: number) { return BigInt(Math.round(amount * 100)); }
 
@@ -58,6 +61,22 @@ export async function applyServiceMarkup(params: { provider: 'techhub' | 'invent
 type Delivered = { pins: string[]; serials: string[] };
 function delivered(metadata: unknown): Delivered { const pii = openPII<Delivered>((metadata as Record<string, unknown> | null)?.pii); return { pins: pii?.pins ?? [], serials: pii?.serials ?? [] }; }
 
+function partnerResultPinReplay(transaction: PartnerTransaction, params: { examType: ExamPinType; quantity: number }) {
+  const metadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  if (metadata.exam_type !== params.examType || Number(metadata.quantity) !== params.quantity) {
+    throw new ApiError(409, 'This Idempotency-Key was already used for a different order.', 'IDEMPOTENCY_KEY_CONFLICT');
+  }
+  if (transaction.status === TransactionStatus.SUCCESS) {
+    const secrets = delivered(transaction.metadata);
+    const amount = koboToNaira(transaction.amountKobo);
+    return { status: true as const, message: 'Transaction already processed', reference: transaction.reference, examType: params.examType, quantity: params.quantity, unitPrice: Number(metadata.unit_price) || amount / params.quantity, amount, pin: secrets.pins[0], pins: secrets.pins, serial: secrets.serials[0], serials: secrets.serials, balanceAfter: koboToNaira(transaction.balanceAfterKobo) };
+  }
+  if (transaction.status === TransactionStatus.PENDING || transaction.status === TransactionStatus.PROCESSING) {
+    throw new ApiError(409, 'This purchase is already being processed. Retry later with the same Idempotency-Key.', 'RESULT_PIN_PURCHASE_PENDING');
+  }
+  throw new ApiError(409, 'This purchase was already reversed. Submit a new order with a new Idempotency-Key.', 'RESULT_PIN_PURCHASE_REVERSED');
+}
+
 export async function addResultPinStock(params: { examType: ExamPinType; entries: { pin: string; serial?: string }[]; purchaseCostNaira: number; sourceReference?: string; adminId: string }) {
   if (!params.entries.length) throw new ApiError(422, 'Add at least one PIN', 'INVALID_STOCK');
   await prisma.resultPinInventory.createMany({ data: params.entries.map((entry) => ({
@@ -73,7 +92,7 @@ export async function getResultPinStockSummary() {
 }
 
 /** Locks and consumes stock in one database transaction, preventing duplicate PIN delivery. */
-async function allocateStock(params: { examType: ExamPinType; quantity: number; userId: string; transactionId: string; unitPrice: number }) {
+async function allocateStock(params: { examType: ExamPinType; quantity: number; userId?: string; partnerId?: string; transactionId: string; unitPrice: number }) {
   return prisma.$transaction(async (tx) => {
     // PostgreSQL requires LIMIT before the row-locking clause. With FOR UPDATE
     // before LIMIT, every purchase fails during allocation and is refunded.
@@ -85,16 +104,60 @@ async function allocateStock(params: { examType: ExamPinType; quantity: number; 
     // card with its own serial even when some inventory entries omit one.
     const serials = rows.map((row) => row.serialEncrypted ? decryptPII(row.serialEncrypted) : '');
     const costKobo = rows.reduce((sum, row) => sum + row.purchaseCostKobo, 0n);
-    await tx.resultPinInventory.updateMany({ where: { id: { in: ids.map((r) => r.id) }, status: 'AVAILABLE' }, data: { status: 'SOLD', soldToUserId: params.userId, transactionId: params.transactionId, soldAt: new Date() } });
-    await tx.transaction.update({ where: { id: params.transactionId }, data: { status: TransactionStatus.SUCCESS, provider: 'inventory', costKobo, metadata: { exam_type: params.examType, quantity: params.quantity, unit_price: params.unitPrice, inventory_ids: ids.map((r) => r.id), pii: sealPII({ pins, serials }) } as Prisma.InputJsonValue } });
+    await tx.resultPinInventory.updateMany({ where: { id: { in: ids.map((r) => r.id) }, status: 'AVAILABLE' }, data: { status: 'SOLD', soldToUserId: params.userId, soldToPartnerId: params.partnerId, transactionId: params.transactionId, soldAt: new Date() } });
+    const metadata = { service: DEFAULTS[params.examType].service, exam_type: params.examType, quantity: params.quantity, unit_price: params.unitPrice, inventory_ids: ids.map((r) => r.id), pii: sealPII({ pins, serials }) } as Prisma.InputJsonValue;
+    if (params.partnerId) await tx.partnerTransaction.update({ where: { id: params.transactionId }, data: { status: TransactionStatus.SUCCESS, provider: 'inventory', costKobo, metadata } });
+    else await tx.transaction.update({ where: { id: params.transactionId }, data: { status: TransactionStatus.SUCCESS, provider: 'inventory', costKobo, metadata } });
     return { pins, serials };
   });
 }
 
+export async function getPartnerResultPinPrices(partnerId: string) {
+  const rows = await Promise.all((Object.keys(DEFAULTS) as ExamPinType[]).map(async (examType) => {
+    const pricing = await getOrCreateServicePricingRow(examType);
+    const partnerPrice = await prisma.partnerServicePrice.findUnique({ where: { partnerId_service: { partnerId, service: pricing.service } }, select: { priceKobo: true } });
+    const partnerRate = pricing.partnerSellingPriceKobo;
+    const access = await prisma.partnerServiceAccess.findUnique({ where: { partnerId_service: { partnerId, service: pricing.service } }, select: { isEnabled: true } });
+    const available = await prisma.resultPinInventory.count({ where: { examType, status: 'AVAILABLE' } });
+    const sharedPrice = pricing.sellingPriceKobo ?? pricing.providerCostKobo;
+    const unitPrice = partnerPrice ? koboToNaira(partnerPrice.priceKobo) : partnerRate ? koboToNaira(partnerRate) : koboToNaira(sharedPrice);
+    return { exam_type: examType, service: pricing.service, label: pricing.label, unit_price: unitPrice, in_stock: available, is_active: access?.isEnabled !== false && pricing.isActive };
+  }));
+  return rows;
+}
+
+export async function purchasePartnerResultPin(params: { partnerId: string; examType: ExamPinType; quantity: number; idempotencyKey: string }) {
+  const previous = await prisma.partnerTransaction.findUnique({ where: { partnerId_idempotencyKey: { partnerId: params.partnerId, idempotencyKey: params.idempotencyKey } } });
+  if (previous) return partnerResultPinReplay(previous, params);
+  const price = await getResultPinPrice(params.examType);
+  const service = price.service;
+  const pricing = await prisma.servicePricing.findUnique({ where: { service }, select: { partnerSellingPriceKobo: true } });
+  const sharedPartnerPrice = pricing?.partnerSellingPriceKobo ? koboToNaira(pricing.partnerSellingPriceKobo) : price.unitPrice;
+  const unitPrice = await resolvePartnerServicePrice(params.partnerId, service, sharedPartnerPrice);
+  const debit = await debitPartnerWallet({ partnerId: params.partnerId, amount: unitPrice * params.quantity, type: TransactionType.RESULT_PIN, description: `${params.examType} result checker token x${params.quantity}`, metadata: { pricing_service: service, exam_type: params.examType, quantity: params.quantity, provider: 'inventory' } as Prisma.InputJsonValue, idempotencyKey: params.idempotencyKey });
+  if (debit.reused) {
+    return partnerResultPinReplay(debit.transaction, params);
+  }
+  try {
+    const stock = await allocateStock({ examType: params.examType, quantity: params.quantity, partnerId: params.partnerId, transactionId: debit.transaction.id, unitPrice });
+    if (!stock) throw new ApiError(409, `There is not enough ${params.examType} stock to complete this order. Your wallet has been refunded.`, 'RESULT_PIN_OUT_OF_STOCK');
+    void import('./partner-webhook.service.js')
+      .then(async ({ enqueuePartnerTransactionWebhook, deliverDuePartnerWebhooks }) => {
+        const transaction = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: debit.transaction.id } });
+        await enqueuePartnerTransactionWebhook(transaction);
+        return deliverDuePartnerWebhooks(1);
+      })
+      .catch((error) => console.error('[partner-webhooks] result token purchase completed but event could not be queued', debit.transaction.id, error));
+    return { status: true, message: 'Purchase successful', reference: debit.transaction.reference, examType: params.examType, quantity: params.quantity, unitPrice, amount: koboToNaira(debit.transaction.amountKobo), pin: stock.pins[0], pins: stock.pins, serial: stock.serials[0], serials: stock.serials, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
+  } catch (error) {
+    await reversePartnerPurchase(debit.transaction.id, error instanceof Error ? error.message : 'Exam token allocation failed');
+    if (error instanceof ApiError) throw error;
+    throw new ApiError(500, 'Token delivery failed and your wallet has been refunded.', 'RESULT_PIN_DELIVERY_FAILED');
+  }
+}
+
 export async function purchaseResultPin(params: { userId: string; examType: ExamPinType; quantity: number; idempotencyKey?: string }) {
   const price = await getResultPinPrice(params.examType);
-  const available = await prisma.resultPinInventory.count({ where: { examType: params.examType, status: 'AVAILABLE' } });
-  if (available < params.quantity) throw new ApiError(409, `Only ${available} ${params.examType} PIN(s) are currently in stock. Please try again later.`, 'RESULT_PIN_OUT_OF_STOCK');
   const debit = await debitWallet({ userId: params.userId, amount: price.unitPrice * params.quantity, type: TransactionType.RESULT_PIN, description: `${params.examType} result checker PIN x${params.quantity}`, metadata: { exam_type: params.examType, quantity: params.quantity, unit_price: price.unitPrice, provider: 'inventory' } as Prisma.InputJsonValue, idempotencyKey: params.idempotencyKey });
   if (debit.reused) {
     if (debit.transaction.status === TransactionStatus.PENDING) {
