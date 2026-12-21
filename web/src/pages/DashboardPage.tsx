@@ -11,6 +11,7 @@ import {
   Eye,
   EyeOff,
   History,
+  GraduationCap,
   Landmark,
   PlusCircle,
   ShieldCheck,
@@ -419,6 +420,10 @@ export default function DashboardPage() {
       {/* All services */}
       <div className="mt-8">
         <h2 className="font-display text-base font-semibold text-ink-900">Services</h2>
+        <Link to="/education-services" className="mt-3 flex items-center gap-3 rounded-2xl border border-emerald-200 bg-emerald-50 p-4 text-emerald-900 transition hover:bg-emerald-100">
+          <span className="rounded-xl bg-emerald-700 p-3 text-white"><GraduationCap size={22}/></span>
+          <span className="flex-1"><strong className="block font-display">EDUCATION SERVICES</strong><span className="text-sm">WAEC, NECO and JAMB reading materials</span></span><ArrowRight size={18}/>
+        </Link>
         <div className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-4 md:grid-cols-5">
           {dashboardServices.map((service) => {
             // A tile that holds several services shows how many are active

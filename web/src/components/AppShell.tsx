@@ -26,6 +26,7 @@ function Sidebar({ close }: { close?: () => void }) {
       <NavLink to="/wallet-transfer" onClick={close} className={navClass}><ArrowLeftRight size={17} />Transfer to a user</NavLink>
       <NavLink to="/support" onClick={close} className={navClass}><MessageCircle size={17} />Complaints & Support</NavLink>
       <NavLink to="/jamb-services" onClick={close} className={navClass}><GraduationCap size={17} />JAMB Services</NavLink>
+      <NavLink to="/education-services" onClick={close} className={navClass}><GraduationCap size={17} />Education Services</NavLink>
     </nav>
     <button onClick={() => { logout(); close?.(); nav('/login'); }} className="premium-logout flex items-center gap-3 px-3 py-4 text-sm font-semibold"><LogOut size={18} />Logout</button>
   </aside>;

@@ -43,6 +43,7 @@ import ServiceHistoryPage from './pages/ServiceHistoryPage';
 import WalletHistoryPage from './pages/WalletHistoryPage';
 import WalletTransferPage from './pages/WalletTransferPage';
 import SchoolWebsitePage from './pages/SchoolWebsitePage';
+import EducationServicesPage, { ReadingMaterialsPage } from './pages/EducationServicesPage';
 import ChatWidget from './components/ChatWidget';
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
@@ -127,6 +128,10 @@ export default function App() {
           <Route path="/wallet-history" element={<ProtectedRoute><WalletHistoryPage /></ProtectedRoute>} />
           <Route path="/wallet-transfer" element={<ProtectedRoute><WalletTransferPage /></ProtectedRoute>} />
           <Route path="/school-website" element={<ProtectedRoute><SchoolWebsitePage /></ProtectedRoute>} />
+          <Route path="/education-services" element={<ProtectedRoute><EducationServicesPage /></ProtectedRoute>} />
+          <Route path="/education-services/waec" element={<ProtectedRoute><ReadingMaterialsPage exam="WAEC" /></ProtectedRoute>} />
+          <Route path="/education-services/neco" element={<ProtectedRoute><ReadingMaterialsPage exam="NECO" /></ProtectedRoute>} />
+          <Route path="/education-services/jamb" element={<ProtectedRoute><ReadingMaterialsPage exam="JAMB" /></ProtectedRoute>} />
           <Route path="/deliveries" element={<ProtectedRoute><DeliveriesPage /></ProtectedRoute>} />
           <Route path="/receipt/:id" element={<ProtectedRoute><ReceiptPage /></ProtectedRoute>} />
           <Route path="/referrals" element={<ProtectedRoute><ReferralPage /></ProtectedRoute>} />
