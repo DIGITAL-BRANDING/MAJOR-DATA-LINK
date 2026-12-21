@@ -176,6 +176,12 @@ export default function PartnerApiDocsPage() {
           </EndpointCard>
           <EndpointCard method="POST" path="/result-pins/:exam/purchase" title="Purchase result-checker token(s)" icon={GraduationCap} rateNote="30/min">
             <p className="text-sm text-slate-600">Replace <code>:exam</code> with <code>WAEC</code>, <code>NECO</code>, <code>NABTEB</code> or <code>NBAIS</code>. Each purchase requires a unique <code>Idempotency-Key</code>. Reuse that same key only when retrying the same order.</p>
+            <ul className="list-inside list-disc text-sm text-slate-600">
+              <li><code>POST /result-pins/WAEC/purchase</code></li>
+              <li><code>POST /result-pins/NECO/purchase</code></li>
+              <li><code>POST /result-pins/NABTEB/purchase</code></li>
+              <li><code>POST /result-pins/NBAIS/purchase</code></li>
+            </ul>
             <ParamsTable rows={[{ name: 'quantity', type: 'integer', required: true, desc: 'Number of cards to buy, from 1 to 10' }]} />
             <ResponseExample title="Successful purchase" json={`{
   "status": true,

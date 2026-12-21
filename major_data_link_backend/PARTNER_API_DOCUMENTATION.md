@@ -128,7 +128,7 @@ Failure:
 ### Ayyukan da suke live a v1
 
 Wannan release ta kunna **wallet balance, data plans/data purchase, airtime
-purchase, NIN/BVN slip verification, da transaction lookup**. Cable TV, electricity, da webhooks suna
+purchase, WAEC/NECO/NABTEB/NBAIS result tokens, NIN/BVN slip verification, da transaction lookup**. Cable TV, electricity, da webhooks suna
 cikin wannan commercial specification amma ba a kunna su a `/api/v1` ba tukuna;
 kar a tallata su ga partner sai an fitar da su.
 
@@ -244,7 +244,71 @@ curl -X POST "$BASE_URL/data/purchase" \
 }
 ```
 
-### 5a. NIN/BVN verification
+### 5a. Exam result-checker tokens
+
+Waɗannan endpoints suna ba Full API partners damar duba farashi/stock sannan su
+sayi prepaid result-checker token daga partner wallet. Ana karɓar quantity daga
+1 zuwa 10. A kira price endpoint kafin a nuna farashi, saboda admin na iya
+canza farashin retail da partner daban-daban.
+
+**Prices and stock:** `GET /result-pins/prices`
+
+Response yana nuna farashin partner account, adadin stock da ya rage, da ko an
+kunna service. Ba ya mayar da PIN ko serial.
+
+```json
+{
+  "status": true,
+  "data": [
+    { "exam_type": "WAEC", "service": "WAEC_PIN", "label": "WAEC Result Checker PIN", "unit_price": 5150, "in_stock": 24, "is_active": true },
+    { "exam_type": "NECO", "service": "NECO_PIN", "label": "NECO Result Checker Token", "unit_price": 2150, "in_stock": 9, "is_active": true },
+    { "exam_type": "NABTEB", "service": "NABTEB_PIN", "label": "NABTEB Result Checker PIN", "unit_price": 900, "in_stock": 3, "is_active": true },
+    { "exam_type": "NBAIS", "service": "NBAIS_PIN", "label": "NBAIS Result Checker Token", "unit_price": 900, "in_stock": 5, "is_active": true }
+  ]
+}
+```
+
+**Purchase:** send one of these requests:
+
+| Exam | Endpoint |
+| --- | --- |
+| WAEC | `POST /result-pins/WAEC/purchase` |
+| NECO | `POST /result-pins/NECO/purchase` |
+| NABTEB | `POST /result-pins/NABTEB/purchase` |
+| NBAIS | `POST /result-pins/NBAIS/purchase` |
+
+Request body:
+
+```json
+{ "quantity": 2 }
+```
+
+Kowane purchase yana buƙatar `Idempotency-Key` na musamman mai tsawon haruffa
+8 zuwa 128. A sake amfani da key ɗin nan kaɗai idan ana retry na wannan order.
+PIN da serial ana dawo da su bayan successful stock allocation:
+
+```json
+{
+  "status": true,
+  "message": "Purchase successful",
+  "data": {
+    "reference": "MDL-1797790000000-AB12CD34",
+    "exam_type": "NBAIS",
+    "quantity": 2,
+    "unit_price": 900,
+    "amount": 1800,
+    "pins": ["1234-5678-9012", "2345-6789-0123"],
+    "serials": ["NBAIS-001", "NBAIS-002"],
+    "balance_after": 43450
+  }
+}
+```
+
+Idan stock bai isa ba, API zai dawo da `409 RESULT_PIN_OUT_OF_STOCK` kuma ya
+mayar da wallet debit. Idan babu serial ga kati, serial ɗin zai zama blank string.
+Ku kiyaye PIN/serial kuma ku nuna su ga customer da ya saya kawai.
+
+### 5b. NIN/BVN verification
 
 **Farashi:** `GET /verification/prices` — a kira wannan kafin request saboda
 farashi da availability na iya canzawa. Wannan endpoint yana nuna farashin da
@@ -357,7 +421,7 @@ daga lokacin da aka kammala request. Bayan lokacin ya wuce, status, reference,
 balance da transaction history suna nan, amma slip ɗin ba zai sake fitowa a
 status poll ko idempotent replay ba.
 
-### 5b. Async NIN services
+### 5c. Async NIN services
 
 Waɗannan services suna mayar da `202 Accepted` tare da `ticket_id`. Partner ya
 riƙa poll status endpoint da ticket ɗin; kada ya sake submit da sabon
@@ -400,7 +464,7 @@ IPE Clearance ko Personalization body:
 { "tracking_id": "your-tracking-id" }
 ```
 
-### 5c. TIN generation (manual processing)
+### 5d. TIN generation (manual processing)
 
 TIN generation requests are charged from the partner wallet and queued for
 admin processing. The request remains `pending` until an administrator
