@@ -60,6 +60,7 @@ export function registerPartnerLookupRoutes(router: Router) {
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
     let partner: Awaited<ReturnType<typeof findPartner>> = null;
     let summary: Awaited<ReturnType<typeof getPartnerActivitySummary>> | null = null;
+    let serviceCounts: Awaited<ReturnType<typeof getPartnerServiceCounts>> | null = null;
     let apiKeyCounts: { active: number; revoked: number } | null = null;
     let recentTransactions: Awaited<ReturnType<typeof recentTransactionsFor>> = [];
     let notFound = false;
@@ -67,10 +68,11 @@ export function registerPartnerLookupRoutes(router: Router) {
     if (q) {
       partner = await findPartner(q);
       if (partner) {
-        [summary, apiKeyCounts, recentTransactions] = await Promise.all([
+        [summary, apiKeyCounts, recentTransactions, serviceCounts] = await Promise.all([
           getPartnerActivitySummary(partner.id),
           apiKeyCountsFor(partner.id),
-          recentTransactionsFor(partner.id)
+          recentTransactionsFor(partner.id),
+          getPartnerServiceCounts(partner.id)
         ]);
       } else {
         notFound = true;
@@ -78,7 +80,7 @@ export function registerPartnerLookupRoutes(router: Router) {
     }
 
     res.type('html').send(
-      renderPage({ admin, q, partner, summary, apiKeyCounts, recentTransactions, notFound, flash: flashFromQuery(req.query) })
+      renderPage({ admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, notFound, flash: flashFromQuery(req.query) })
     );
   });
 
@@ -284,10 +286,11 @@ async function findPartner(q: string) {
 export async function partnerLookupPayload(q: string) {
   const partner = await findPartner(q);
   if (!partner) return null;
-  const [summary, apiKeys, transactions] = await Promise.all([
+  const [summary, apiKeys, transactions, serviceCounts] = await Promise.all([
     getPartnerActivitySummary(partner.id),
     apiKeyCountsFor(partner.id),
-    recentTransactionsFor(partner.id)
+    recentTransactionsFor(partner.id),
+    getPartnerServiceCounts(partner.id)
   ]);
   return {
     partner: {
@@ -313,6 +316,7 @@ export async function partnerLookupPayload(q: string) {
       successful_calls: summary.successfulCalls,
       failed_calls: summary.failedCalls
     },
+    service_counts: serviceCounts,
     api_keys: apiKeys,
     recent_transactions: transactions.map((t) => ({
       id: t.id,
@@ -341,6 +345,44 @@ async function recentTransactionsFor(partnerId: string) {
     take: 25,
     select: { id: true, type: true, status: true, amountKobo: true, description: true, createdAt: true, reference: true }
   });
+}
+
+async function getPartnerServiceCounts(partnerId: string) {
+  const rows = await prisma.$queryRaw<Array<{
+    transaction_type: string;
+    service: string | null;
+    total: bigint;
+    successful: bigint;
+  }>>`
+    SELECT
+      "type"::text AS transaction_type,
+      "metadata"->>'service' AS service,
+      COUNT(*)::bigint AS total,
+      COUNT(*) FILTER (WHERE "status" = 'SUCCESS')::bigint AS successful
+    FROM "PartnerTransaction"
+    WHERE "partnerId" = ${partnerId}
+      AND "type" IN ('NIN_VERIFICATION', 'BVN_VERIFICATION', 'IDENTITY_SERVICE_REQUEST')
+    GROUP BY "type", "metadata"->>'service'
+  `;
+
+  const counts = {
+    successful_nin_verifications: 0,
+    ipe_clearance: 0,
+    validations: 0,
+    personalizations: 0,
+    bvn_verifications: 0,
+    bvn_retrieval: 0
+  };
+  for (const row of rows) {
+    const total = Number(row.total);
+    if (row.transaction_type === 'NIN_VERIFICATION') counts.successful_nin_verifications += Number(row.successful);
+    if (row.transaction_type === 'BVN_VERIFICATION') counts.bvn_verifications += total;
+    if (row.service === 'IPE_CLEARANCE') counts.ipe_clearance += total;
+    if (row.service?.startsWith('NIN_VALIDATION_')) counts.validations += total;
+    if (row.service === 'NIN_PERSONALIZATION') counts.personalizations += total;
+    if (row.service === 'BVN_RETRIEVAL') counts.bvn_retrieval += total;
+  }
+  return counts;
 }
 
 function naira(amount: number): string {
@@ -376,12 +418,13 @@ function renderPage(params: {
   q: string;
   partner: Awaited<ReturnType<typeof findPartner>>;
   summary: Awaited<ReturnType<typeof getPartnerActivitySummary>> | null;
+  serviceCounts: Awaited<ReturnType<typeof getPartnerServiceCounts>> | null;
   apiKeyCounts: { active: number; revoked: number } | null;
   recentTransactions: Awaited<ReturnType<typeof recentTransactionsFor>>;
   notFound: boolean;
   flash: { type: 'success' | 'error'; message: string } | null;
 }) {
-  const { admin, q, partner, summary, apiKeyCounts, recentTransactions, notFound, flash } = params;
+  const { admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, notFound, flash } = params;
 
   const flashHtml = flash
     ? `<div class="banner ${flash.type === 'success' ? 'banner-success' : ''}">${escape(flash.message)}</div>`
@@ -427,7 +470,7 @@ function renderPage(params: {
 
   const resultHtml = notFound
     ? `<div class="banner">No partner found matching "${escape(q)}". Try their business name, email, phone number, virtual account number, or partner id.</div>`
-    : partner && summary && apiKeyCounts
+    : partner && summary && serviceCounts && apiKeyCounts
       ? `
     <div class="card">
       <h2>${escape(partner.businessName)} <span class="status" style="color:${PARTNER_STATUS_COLOR[partner.status] ?? '#1A1508'}">${escape(partner.status)}</span></h2>
@@ -447,6 +490,15 @@ function renderPage(params: {
       <div class="stat"><div class="label">Successful calls</div><div class="value">${summary.successfulCalls}</div></div>
       <div class="stat"><div class="label">Failed calls</div><div class="value">${summary.failedCalls}</div></div>
       <div class="stat"><div class="label">Total spend (successful)</div><div class="value">${naira(summary.totalSpend)}</div></div>
+    </div>
+
+    <div class="service-stats">
+      <div class="service-stat"><div class="label">Total successful NIN verifications</div><div class="value">${serviceCounts.successful_nin_verifications}</div><div class="note">Successful requests</div></div>
+      <div class="service-stat"><div class="label">Total IPE clearance</div><div class="value">${serviceCounts.ipe_clearance}</div><div class="note">All request statuses</div></div>
+      <div class="service-stat"><div class="label">Total validations</div><div class="value">${serviceCounts.validations}</div><div class="note">All request statuses</div></div>
+      <div class="service-stat"><div class="label">Total personalizations</div><div class="value">${serviceCounts.personalizations}</div><div class="note">All request statuses</div></div>
+      <div class="service-stat"><div class="label">Total BVN verifications</div><div class="value">${serviceCounts.bvn_verifications}</div><div class="note">All request statuses</div></div>
+      <div class="service-stat"><div class="label">Total BVN retrieval</div><div class="value">${serviceCounts.bvn_retrieval}</div><div class="note">All request statuses</div></div>
     </div>
 
     ${adjustFormHtml}
@@ -506,6 +558,11 @@ function renderPage(params: {
   .stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
   .stat .label { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin-bottom: 6px; }
   .stat .value { font-size: 19px; font-weight: 700; }
+  .service-stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 12px; margin: -4px 0 20px; }
+  .service-stat { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px 16px; }
+  .service-stat .label { min-height: 30px; font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.035em; margin-bottom: 7px; }
+  .service-stat .value { font-size: 23px; line-height: 1.1; font-weight: 750; }
+  .service-stat .note { margin-top: 5px; color: var(--muted); font-size: 11px; }
   .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 20px 24px; margin-bottom: 20px; }
   .card h2 { font-size: 16px; margin: 0 0 4px; }
   .card p.hint { color: var(--muted); font-size: 13px; margin: 0 0 8px; }
