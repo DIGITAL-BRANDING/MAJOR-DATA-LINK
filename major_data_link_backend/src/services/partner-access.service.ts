@@ -15,14 +15,20 @@ export type PartnerAccessTier = 'FUND_WALLET' | 'NIN_BVN' | 'FULL_API';
  * each API call. Splitting a top-up into several smaller payments does not
  * unlock a higher tier.
  */
-export function partnerAccessSummary(walletBalanceKobo: bigint, largestSuccessfulFundingKobo: bigint = 0n) {
+export function partnerAccessSummary(
+  walletBalanceKobo: bigint,
+  largestSuccessfulFundingKobo: bigint = 0n,
+  manualOverride = false
+) {
   const balance = koboToNaira(walletBalanceKobo);
   const largest_successful_funding = koboToNaira(largestSuccessfulFundingKobo);
-  const tier: PartnerAccessTier = largest_successful_funding >= FULL_API_MINIMUM_DEPOSIT
+  const tier: PartnerAccessTier = manualOverride
     ? 'FULL_API'
-    : largest_successful_funding >= NIN_BVN_MINIMUM_DEPOSIT
-      ? 'NIN_BVN'
-      : 'FUND_WALLET';
+    : largest_successful_funding >= FULL_API_MINIMUM_DEPOSIT
+      ? 'FULL_API'
+      : largest_successful_funding >= NIN_BVN_MINIMUM_DEPOSIT
+        ? 'NIN_BVN'
+        : 'FUND_WALLET';
 
   return {
     tier,
@@ -31,14 +37,17 @@ export function partnerAccessSummary(walletBalanceKobo: bigint, largestSuccessfu
     nin_bvn_minimum_deposit: NIN_BVN_MINIMUM_DEPOSIT,
     full_api_minimum_deposit: FULL_API_MINIMUM_DEPOSIT,
     nin_bvn_enabled: tier === 'NIN_BVN' || tier === 'FULL_API',
-    full_api_enabled: tier === 'FULL_API'
+    full_api_enabled: tier === 'FULL_API',
+    manual_override: manualOverride,
+    access_source: manualOverride ? 'ADMIN_OVERRIDE' : 'FUNDING'
   };
 }
 
 /**
- * Enforces access at the API boundary, using the wallet's current balance
- * rather than a client-declared plan. Wallet/funding endpoints stay outside
- * this guard so an approved partner can always top up to the next tier.
+ * Enforces access at the API boundary. The funding tier is based on the
+ * largest confirmed top-up; admins may explicitly bypass that gate for one
+ * partner. Wallet/funding endpoints stay outside this guard so a partner can
+ * always top up to the next tier.
  */
 export async function requirePartnerAccess(partnerId: string, required: 'NIN_BVN' | 'FULL_API') {
   const partner = await prisma.partner.findUniqueOrThrow({ where: { id: partnerId } });
@@ -50,7 +59,7 @@ export async function requirePartnerAccess(partnerId: string, required: 'NIN_BVN
     where: { partnerId, type: TransactionType.WALLET_FUNDING, status: TransactionStatus.SUCCESS },
     _max: { amountKobo: true }
   });
-  const access = partnerAccessSummary(partner.walletBalanceKobo, funding._max.amountKobo ?? 0n);
+  const access = partnerAccessSummary(partner.walletBalanceKobo, funding._max.amountKobo ?? 0n, partner.apiAccessManualOverride);
   const permitted = required === 'NIN_BVN' ? access.nin_bvn_enabled : access.full_api_enabled;
   if (permitted) return access;
 
@@ -64,9 +73,12 @@ export async function requirePartnerAccess(partnerId: string, required: 'NIN_BVN
 
 /** The portal uses this to show the same permanent unlock state as the API guard. */
 export async function getPartnerAccessSummary(partnerId: string, walletBalanceKobo: bigint) {
-  const funding = await prisma.partnerTransaction.aggregate({
-    where: { partnerId, type: TransactionType.WALLET_FUNDING, status: TransactionStatus.SUCCESS },
-    _max: { amountKobo: true }
-  });
-  return partnerAccessSummary(walletBalanceKobo, funding._max.amountKobo ?? 0n);
+  const [funding, partner] = await Promise.all([
+    prisma.partnerTransaction.aggregate({
+      where: { partnerId, type: TransactionType.WALLET_FUNDING, status: TransactionStatus.SUCCESS },
+      _max: { amountKobo: true }
+    }),
+    prisma.partner.findUnique({ where: { id: partnerId }, select: { apiAccessManualOverride: true } })
+  ]);
+  return partnerAccessSummary(walletBalanceKobo, funding._max.amountKobo ?? 0n, partner?.apiAccessManualOverride ?? false);
 }

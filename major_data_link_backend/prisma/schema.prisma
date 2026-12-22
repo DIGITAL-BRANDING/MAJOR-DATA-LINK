@@ -278,6 +278,9 @@ model Partner {
   /// is informational for the partner; prices are still enforced server-side
   /// from PartnerServicePrice rows.
   enterpriseOfferCode String?     @unique
+  /// Admin-granted API access bypasses funding-size thresholds, but does not
+  /// approve a pending/rejected partner or add funds to their wallet.
+  apiAccessManualOverride Boolean @default(false)
   walletBalanceKobo BigInt        @default(0)
   /// Self-registered partners start PENDING_REVIEW (see the enum's
   /// doc-comment); create-partner.ts (admin-provisioned) explicitly passes

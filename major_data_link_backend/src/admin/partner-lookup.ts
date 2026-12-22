@@ -82,6 +82,59 @@ export function registerPartnerLookupRoutes(router: Router) {
     );
   });
 
+  router.post('/partner-lookup/api-access', async (req, res) => {
+    const admin = requireFinanceOrSuper(req);
+    if (!admin) return res.redirect('/admin/login');
+
+    const identity = field(req, 'partner_identity').trim();
+    const mode = field(req, 'mode');
+    const backTo = (flash: string) => `/admin/partner-lookup?q=${encodeURIComponent(identity)}&flash=${flash}`;
+    if (!identity || identity.length > 255 || (mode !== 'activate' && mode !== 'clear')) {
+      return res.redirect(backTo(encodeFlash('error', 'Enter a partner email or enterprise offer code and choose a valid action.')));
+    }
+
+    try {
+      const partner = await prisma.partner.findFirst({
+        where: {
+          OR: [
+            { email: { equals: identity, mode: 'insensitive' } },
+            { enterpriseOfferCode: { equals: identity, mode: 'insensitive' } }
+          ]
+        },
+        select: { id: true, email: true, businessName: true, enterpriseOfferCode: true, status: true, apiAccessManualOverride: true }
+      });
+      if (!partner) {
+        return res.redirect(backTo(encodeFlash('error', 'No partner matched that email or enterprise offer code.')));
+      }
+
+      const enabled = mode === 'activate';
+      await prisma.partner.update({
+        where: { id: partner.id },
+        data: { apiAccessManualOverride: enabled }
+      });
+      await logAdminAction({
+        adminId: admin.id,
+        action: enabled ? 'PARTNER_API_ACCESS_OVERRIDE_ENABLED' : 'PARTNER_API_ACCESS_OVERRIDE_CLEARED',
+        targetType: 'Partner',
+        targetId: partner.id,
+        metadata: {
+          email: partner.email,
+          enterpriseOfferCode: partner.enterpriseOfferCode,
+          previousValue: partner.apiAccessManualOverride,
+          newValue: enabled
+        }
+      });
+
+      const message = enabled
+        ? `Full API access override enabled for ${partner.businessName}. The partner account must still be ACTIVE and the wallet needs enough balance for each request.`
+        : `Manual API access override removed for ${partner.businessName}; the standard funding thresholds apply again.`;
+      return res.redirect(backTo(encodeFlash('success', message)));
+    } catch (error) {
+      console.error('[partner-lookup] API access override failed:', error);
+      return res.redirect(backTo(encodeFlash('error', 'Could not update API access. Check the server logs and try again.')));
+    }
+  });
+
   router.post('/partner-lookup/:partnerId/adjust', async (req, res) => {
     const admin = requireFinanceOrSuper(req);
     const q = field(req, 'q');
@@ -169,7 +222,7 @@ export function registerPartnerLookupRoutes(router: Router) {
 
 function requireFinanceOrSuper(req: Request): AdminSessionUser | null {
   const admin = req.session?.adminUser;
-  if (!admin || admin.role === 'SUPPORT') return null;
+  if (!admin || !canFinance(admin)) return null;
   return admin;
 }
 
@@ -197,6 +250,7 @@ async function findPartner(q: string) {
       OR: [
         { id: q },
         { email: { equals: q, mode: 'insensitive' } },
+        { enterpriseOfferCode: { equals: q, mode: 'insensitive' } },
         { phone: { contains: q } },
         { businessName: { contains: q, mode: 'insensitive' } },
         { virtualAccountNumber: { contains: q } }
@@ -214,6 +268,7 @@ async function findPartner(q: string) {
       virtualAccountProvider: true,
       webhookUrl: true,
       enterpriseOfferCode: true,
+      apiAccessManualOverride: true,
       lastPortalLoginAt: true,
       createdAt: true
     }
@@ -247,6 +302,7 @@ export async function partnerLookupPayload(q: string) {
       virtual_account_provider: partner.virtualAccountProvider,
       webhook_url: partner.webhookUrl,
       enterprise_offer_code: partner.enterpriseOfferCode,
+      api_access_manual_override: partner.apiAccessManualOverride,
       last_portal_login_at: partner.lastPortalLoginAt?.toISOString() ?? null,
       created_at: partner.createdAt.toISOString()
     },
@@ -356,6 +412,19 @@ function renderPage(params: {
     </div>`
       : '';
 
+  const apiAccessOverrideHtml = canFinance(admin)
+    ? `
+    <div class="card">
+      <h2>Manual API activation</h2>
+      <p class="hint">Activate a partner below the normal funding threshold by entering their email or enterprise offer code. This grants the full API tier; the partner must still be ACTIVE and needs wallet balance to pay for requests. This does not add wallet funds.</p>
+      <form method="POST" action="/admin/partner-lookup/api-access" class="override-form">
+        <input type="text" name="partner_identity" maxlength="255" required placeholder="Partner email or enterprise offer code" value="${escape(q)}">
+        <button type="submit" name="mode" value="activate">Activate API access</button>
+        <button type="submit" name="mode" value="clear" class="secondary">Restore funding threshold</button>
+      </form>
+    </div>`
+    : '';
+
   const resultHtml = notFound
     ? `<div class="banner">No partner found matching "${escape(q)}". Try their business name, email, phone number, virtual account number, or partner id.</div>`
     : partner && summary && apiKeyCounts
@@ -364,6 +433,7 @@ function renderPage(params: {
       <h2>${escape(partner.businessName)} <span class="status" style="color:${PARTNER_STATUS_COLOR[partner.status] ?? '#1A1508'}">${escape(partner.status)}</span></h2>
       <p class="hint">${escape(partner.email)} &middot; ${escape(partner.phone ?? 'no phone on file')} &middot; joined ${partner.createdAt.toLocaleDateString('en-NG')}${partner.lastPortalLoginAt ? ` &middot; last portal login ${partner.lastPortalLoginAt.toLocaleString('en-NG')}` : ' &middot; has never logged into the portal'}</p>
       <p class="hint">Private enterprise offer code: <code>${escape(partner.enterpriseOfferCode ?? 'not issued yet')}</code></p>
+      <p class="hint">API funding gate: <span class="status" style="color:${partner.apiAccessManualOverride ? '#1E7B34' : '#9C7A17'}">${partner.apiAccessManualOverride ? 'Admin override active — full API tier' : 'Standard funding thresholds apply'}</span></p>
       ${partner.virtualAccountNumber ? `<p class="hint">Virtual account: ${escape(partner.virtualAccountNumber)} (${escape(partner.virtualAccountBank ?? '')}, via ${escape(partner.virtualAccountProvider ?? 'paystack')})</p>` : '<p class="hint">No virtual account provisioned yet.</p>'}
       <p class="hint">API keys: ${apiKeyCounts.active} active, ${apiKeyCounts.revoked} revoked. ${partner.webhookUrl ? `Webhook configured: ${escape(partner.webhookUrl)}` : 'No webhook URL configured.'}</p>
       <a class="link" href="/admin/resources/Partner/records/${encodeURIComponent(partner.id)}/show">Open full Partner record (approve, suspend, generate/reset keys) &rarr;</a><br>
@@ -419,6 +489,11 @@ function renderPage(params: {
   .search input { flex: 1; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; background: #FFFDF5; }
   .search button { background: var(--gold); color: #1A1508; border: none; padding: 0 22px; border-radius: 8px; font-weight: 700; font-size: 14px; cursor: pointer; }
   .search button:hover { background: var(--gold-dark); color: #fff; }
+  .override-form { display: flex; flex-wrap: wrap; gap: 10px; }
+  .override-form input { flex: 1 1 280px; min-width: 0; padding: 11px 12px; border: 1px solid var(--border); border-radius: 8px; font-size: 14px; background: #FFFDF5; }
+  .override-form button { border: 0; padding: 10px 14px; border-radius: 8px; background: var(--green); color: #fff; font-weight: 700; cursor: pointer; }
+  .override-form button.secondary { background: #EEE9DC; color: var(--text); }
+  .override-form button:hover { filter: brightness(.94); }
   .banner { background: #FDECEC; border: 1px solid #F3C6C4; color: #B3261E; padding: 12px 16px; border-radius: 10px; font-size: 13px; margin-bottom: 20px; }
   .banner-success { background: #EAF6EC; border-color: #B9E0BF; color: #1E7B34; }
   .adjust-form { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
@@ -455,11 +530,13 @@ function renderPage(params: {
   </header>
 
   <form class="search" method="GET" action="/admin/partner-lookup">
-    <input type="text" name="q" placeholder="Search by business name, email, phone, virtual account number, or partner id..." value="${escape(q)}" autofocus>
+    <input type="text" name="q" placeholder="Search by business name, email, offer code, phone, virtual account, or partner id..." value="${escape(q)}" autofocus>
     <button type="submit">Search</button>
   </form>
 
   ${flashHtml}
+
+  ${apiAccessOverrideHtml}
 
   ${resultHtml}
 
