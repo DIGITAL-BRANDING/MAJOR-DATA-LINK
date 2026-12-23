@@ -1,4 +1,5 @@
-import { type IdentitySlipField, type IdentitySlipTier } from '../lib/render-identity-slip-pdf.js';
+import { nanoid } from 'nanoid';
+import { renderIdentitySlipPdf, type IdentitySlipField, type IdentitySlipTier } from '../lib/render-identity-slip-pdf.js';
 import { findVerificationSlipArtifact } from '../lib/verification-slip.js';
 import { verifyNin, verifyNinByPhone, verifyNinByDemographic } from './franceverified/nin.service.js';
 import { verifyBvn, verifyBvnByPhone } from './franceverified/bvn.service.js';
@@ -208,18 +209,29 @@ export const franceverifiedSlipAdapter = {
     }
     const d = result.data as Record<string, unknown>;
     const fields = fieldsFromRaw(d, [
-        { label: 'First Name', value: str(d.firstName) },
-        { label: 'Middle Name', value: str(d.middleName) },
-        { label: 'Surname', value: str(d.lastName) },
-        { label: 'BVN', value: str(d.bvn) ?? bvn },
-        { label: 'Gender', value: str(d.gender) },
-        { label: 'Date of Birth', value: str(d.birthday) },
-        { label: 'Phone', value: str(d.phoneNumber) },
-        { label: 'Name on Card', value: str(d.nameOnCard) }
+        { label: 'First Name', value: firstString(d, 'firstName', 'firstname') },
+        { label: 'Middle Name', value: firstString(d, 'middleName', 'middlename') },
+        { label: 'Surname', value: firstString(d, 'lastName', 'surname', 'lastname') },
+        { label: 'BVN', value: firstString(d, 'bvn', 'idNumber') ?? bvn },
+        { label: 'Gender', value: titleCaseGender(d.gender) },
+        { label: 'Date of Birth', value: firstString(d, 'birthday', 'dateOfBirth', 'dob') },
+        { label: 'Phone', value: firstString(d, 'phoneNumber', 'phone') },
+        { label: 'Name on Card', value: firstString(d, 'nameOnCard') }
       ]);
-    const slip = providerSlip(d, fields, str(d.photo));
-    if (!slip.pdfBase64 && !slip.pdfUrl) return { ok: true, message: result.message, userData: slip.userData, raw: result.raw };
-    return { ok: true, message: result.message, userData: slip.userData, pdfBase64: slip.pdfBase64, pdfUrl: slip.pdfUrl, raw: result.raw };
+    const slip = providerSlip(d, fields, embeddedPhoto(d));
+    const native = findVerificationSlipArtifact(result.raw);
+    if (native.pdfBase64 || native.pdfUrl) return { ok: true, message: result.message, ...slip, ...native, raw: result.raw };
+    if (!hasPersonalInfoFields(fields)) {
+      return { ok: false, message: 'The provider did not return sufficient BVN identity details.', raw: result.raw };
+    }
+    const photo = embeddedPhoto(d);
+    const photoMatch = photo?.match(/^(?:data:image\/(png|jpe?g);base64,)?([A-Za-z0-9+/=]+)$/i);
+    const pdfBase64 = await renderIdentitySlipPdf({
+      title: 'BVN Slip', subtitle: 'BVN identity verification',
+      reference: `BVN-${nanoid(10).toUpperCase()}`, fields, issuedAt: new Date(), tier,
+      photo: photoMatch ? { base64: photoMatch[2], format: photoMatch[1]?.toLowerCase() === 'png' ? 'png' : 'jpeg' } : undefined
+    });
+    return { ok: true, message: result.message, userData: slip.userData, pdfBase64, raw: result.raw };
   },
 
   /** FranceVerified's /bvn/verify/phone doc doesn't publish a full sample body - field names are best-effort from their "Returned Information" list; confirm against a live response and adjust if any come back empty. */
