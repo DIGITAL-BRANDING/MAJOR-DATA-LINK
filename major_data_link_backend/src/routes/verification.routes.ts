@@ -91,7 +91,8 @@ const ninValidationType = z.enum([
   'photo_error',
   'bank_validation',
   'v.nin_validation',
-  'update_records'
+  'update_records',
+  'jamb_validation'
 ]);
 
 function safeSlipPreview(userData: Record<string, unknown> | undefined) {

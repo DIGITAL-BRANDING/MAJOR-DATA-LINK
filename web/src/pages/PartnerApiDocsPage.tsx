@@ -290,7 +290,7 @@ export default function PartnerApiDocsPage() {
             checkPath="/verification/nin/validation/:ticketId"
             rows={[
               { name: 'nin', type: 'string', required: true, desc: '11-digit NIN' },
-              { name: 'validation_type', type: 'string', required: false, desc: 'nin_validation, v.nin_validation, no_record, sim, modification, photo_error, bank_validation, or update_records' }
+              { name: 'validation_type', type: 'string', required: false, desc: 'nin_validation, v.nin_validation, no_record, sim, modification, photo_error, bank_validation, update_records, or jamb_validation' }
             ]}
           />
           <AsyncServiceCard

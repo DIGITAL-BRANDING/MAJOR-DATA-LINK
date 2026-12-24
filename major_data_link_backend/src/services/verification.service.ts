@@ -106,6 +106,7 @@ const SERVICE_KEYS = [
   'NIN_VALIDATION_MODIFICATION',
   'NIN_VALIDATION_PHOTO_ERROR',
   'NIN_VALIDATION_VNIN',
+  'NIN_VALIDATION_JAMB',
   'NIN_PERSONALIZATION',
   'BVN_RETRIEVAL',
   'IPE_CLEARANCE',
@@ -221,6 +222,10 @@ const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; p
   NIN_VALIDATION_MODIFICATION: { label: 'NIN Validation — Modification', price: 360 },
   NIN_VALIDATION_PHOTO_ERROR: { label: 'NIN Validation — Photographic Error', price: 360 },
   NIN_VALIDATION_VNIN: { label: 'NIN Validation — v.NIN Validation', price: 360 },
+  // FranceVerified has a dedicated JAMB validation type. Keep it disabled
+  // until Finance configures this provider's confirmed cost and both sale
+  // prices, so this new route cannot create a request at an unsafe price.
+  NIN_VALIDATION_JAMB: { label: 'NIN Validation — JAMB', price: 0, provider: 'franceverified', isActive: false },
   NIN_PERSONALIZATION: { label: 'NIN Personalization', price: 300 },
   BVN_RETRIEVAL: { label: 'BVN Retrieval', price: 700 },
   // IPE requests require staff review by default. Admins can explicitly
@@ -311,10 +316,9 @@ const DEFAULTS: Record<VerificationServiceKey, { label: string; price: number; p
   TECHHUB_DATA_BVN_BANK_VERIFY: { label: 'BVN and Bank Account Match', price: 0, provider: 'verifyplatform', isActive: false }
 };
 
-// Maps the validation_type string Techhub's API (and our own zod enum in
-// verification.routes.ts) expects onto the priced service key it should be
-// billed under. 'nin_validation' (Techhub's own default when validation_type
-// is omitted) and any unrecognized value both fall back to the GENERAL tier.
+// Maps our accepted validation_type values onto their priced service keys.
+// 'nin_validation' (Techhub's own default when validation_type is omitted)
+// and any unrecognized value both fall back to the GENERAL tier.
 const NIN_VALIDATION_SERVICE_BY_TYPE: Record<string, VerificationServiceKey> = {
   nin_validation: 'NIN_VALIDATION_GENERAL',
   no_record: 'NIN_VALIDATION_NO_RECORD',
@@ -323,7 +327,8 @@ const NIN_VALIDATION_SERVICE_BY_TYPE: Record<string, VerificationServiceKey> = {
   update_records: 'NIN_VALIDATION_UPDATE_RECORDS',
   modification: 'NIN_VALIDATION_MODIFICATION',
   photo_error: 'NIN_VALIDATION_PHOTO_ERROR',
-  'v.nin_validation': 'NIN_VALIDATION_VNIN'
+  'v.nin_validation': 'NIN_VALIDATION_VNIN',
+  jamb_validation: 'NIN_VALIDATION_JAMB'
 };
 
 function priceToKobo(amount: number) {
@@ -1786,7 +1791,7 @@ async function findPendingHubbuRequest(userId: string, type: TransactionType, re
  * balance), submits to whichever provider this service's ServicePricing row
  * is currently pointed at (same callByProvider dispatch purchaseSlip() uses
  * above - only techhub has an implementation for most of these five so far;
- * franceverified is only wired for NIN Validation's five supported
+ * franceverified is only wired for NIN Validation's mapped supported
  * sub-types, see franceverified-nin-validation-adapter.service.ts), and
  * refunds right away if the provider rejects the submission outright. If
  * accepted, the transaction stays PENDING with providerRef = the provider's

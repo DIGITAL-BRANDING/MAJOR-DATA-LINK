@@ -162,13 +162,14 @@ export const assistantWorkflows: AssistantWorkflow[] = [
       { value: 'photo_error', label: 'Photo error', labelHa: 'Kuskuren hoto' },
       { value: 'bank_validation', label: 'Bank validation', labelHa: 'Bank validation' },
       { value: 'v.nin_validation', label: 'vNIN validation', labelHa: 'vNIN validation' },
-      { value: 'update_records', label: 'Update records', labelHa: 'Update records' }
+      { value: 'update_records', label: 'Update records', labelHa: 'Update records' },
+      { value: 'jamb_validation', label: 'JAMB validation', labelHa: 'JAMB validation' }
     ] }],
     submitEndpoint: '/api/verification/nin-validation', statusEndpoint: '/api/verification/nin-validation/:ticketId', async: true, priceMode: 'verification',
     // NIN Validation used to be one flat-priced service ('NIN_VALIDATION')
-    // regardless of validation_type - it's now 8 separately-priced services
+    // regardless of validation_type - it now has separately-priced services
     // (NIN_VALIDATION_GENERAL/NO_RECORD/SIM/BANK/UPDATE_RECORDS/MODIFICATION/
-    // PHOTO_ERROR/VNIN - see verification.service.ts). priceValueMap gives
+    // PHOTO_ERROR/VNIN/JAMB - see verification.service.ts). priceValueMap gives
     // the client the exact suffix for each validation_type value, since a
     // naive uppercase doesn't work for two of them ('bank_validation' would
     // uppercase to 'BANK_VALIDATION' not 'BANK'; 'v.nin_validation' isn't
@@ -190,7 +191,8 @@ export const assistantWorkflows: AssistantWorkflow[] = [
         update_records: 'UPDATE_RECORDS',
         modification: 'MODIFICATION',
         photo_error: 'PHOTO_ERROR',
-        'v.nin_validation': 'VNIN'
+        'v.nin_validation': 'VNIN',
+        jamb_validation: 'JAMB'
       }
     },
     status: 'active'

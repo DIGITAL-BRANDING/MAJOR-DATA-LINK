@@ -444,7 +444,7 @@ partnerApiRoutes.post('/verification/nin/by-demographic', async (req, res) => {
 
 // Async NIN services: submit once with Idempotency-Key, then poll the returned
 // ticket endpoint. A pending request must never be re-submitted as a new order.
-const ninValidationType = z.enum(['nin_validation', 'no_record', 'sim', 'modification', 'photo_error', 'bank_validation', 'v.nin_validation', 'update_records']);
+const ninValidationType = z.enum(['nin_validation', 'no_record', 'sim', 'modification', 'photo_error', 'bank_validation', 'v.nin_validation', 'update_records', 'jamb_validation']);
 
 partnerApiRoutes.post('/verification/nin/validation', async (req, res) => {
   const body = z.object({ nin: z.string().trim().length(11), validation_type: ninValidationType.optional() }).parse(req.body);

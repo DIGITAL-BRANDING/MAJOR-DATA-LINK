@@ -45,14 +45,15 @@ const FRANCEVERIFIED_SERVICES = new Set([
   'NIN_DEMOGRAPHIC', 'BVN_SLIP_PREMIUM', 'BVN_SLIP_STANDARD',
   // FranceVerified's NIN Validation adapter maps these internal services
   // to FranceVerified validation types. SIM and Update Records remain
-  // Techhub-only because FranceVerified has no corresponding API type.
-  // confirmed; see franceverified-nin-validation-adapter.service.ts.
+  // Techhub-only because FranceVerified has no corresponding API type;
+  // JAMB is routed only to FranceVerified.
   'NIN_VALIDATION_GENERAL',
   'NIN_VALIDATION_NO_RECORD',
   'NIN_VALIDATION_BANK',
   'NIN_VALIDATION_MODIFICATION',
   'NIN_VALIDATION_PHOTO_ERROR',
-  'NIN_VALIDATION_VNIN'
+  'NIN_VALIDATION_VNIN',
+  'NIN_VALIDATION_JAMB'
 ]);
 
 // These verification.service.ts routes have a Hubbu adapter. Its async

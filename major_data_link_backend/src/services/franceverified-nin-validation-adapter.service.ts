@@ -18,6 +18,7 @@ import type { TechhubAsyncSubmitResult, TechhubAsyncStatusResult } from './techh
  *   modification        -> modification_validation
  *   photo_error         -> photography_error
  *   v.nin_validation    -> vnin_validation
+ *   jamb_validation     -> jamb_validation (exact match)
  *
  * Deliberately NOT mapped - FranceVerified has no corresponding type:
  *   sim               - no matching type in FranceVerified's enum at all.
@@ -35,7 +36,8 @@ const TYPE_MAP: Partial<Record<string, NinValidationType>> = {
   bank_validation: 'bank_validation',
   modification: 'modification_validation',
   photo_error: 'photography_error',
-  'v.nin_validation': 'vnin_validation'
+  'v.nin_validation': 'vnin_validation',
+  jamb_validation: 'jamb_validation'
 };
 
 const SUPPORTED_TYPES_HINT = Object.keys(TYPE_MAP).join(', ');

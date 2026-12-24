@@ -129,6 +129,7 @@ const VALIDATION_TYPES: { value: string; label: string; serviceKey: string }[] =
   { value: 'modification', label: 'Modification validation', serviceKey: 'NIN_VALIDATION_MODIFICATION' },
   { value: 'photo_error', label: 'Photographic error', serviceKey: 'NIN_VALIDATION_PHOTO_ERROR' },
   { value: 'v.nin_validation', label: 'v.NIN validation', serviceKey: 'NIN_VALIDATION_VNIN' },
+  { value: 'jamb_validation', label: 'JAMB validation', serviceKey: 'NIN_VALIDATION_JAMB' },
 ];
 
 // IPE categories accepted by the provider API.
@@ -319,6 +320,7 @@ export default function VerificationPage({ mode, initialService }: { mode: Mode;
   // methods, every tier) - any one still active keeps the tile usable, since
   // the method picker inside it will simply only offer the working ones.
   const AVAILABILITY_KEYS: Record<string, string[]> = {
+    validation: VALIDATION_TYPES.map((type) => type.serviceKey),
     'verification-v1': [
       'NIN_VERIFICATION_V1_PREMIUM', 'NIN_VERIFICATION_V1_STANDARD', 'NIN_VERIFICATION_V1_REGULAR', 'NIN_VERIFICATION_V1_VNIN', 'NIN_VERIFICATION_V1_PERSONAL',
       'NIN_PHONE_SLIP_V1_PREMIUM', 'NIN_PHONE_SLIP_V1_STANDARD', 'NIN_PHONE_SLIP_V1_REGULAR', 'NIN_PHONE_SLIP_V1_PERSONAL',
@@ -363,7 +365,11 @@ export default function VerificationPage({ mode, initialService }: { mode: Mode;
         ? keyFor(leaf, tier)
         : ''
     : '';
-  const selectedAvailable = selected ? isItemAvailable(selected) : true;
+  const selectedAvailable = selected
+    ? selected.id === 'validation'
+      ? activeServices === null || activeServices[validationServiceKey(values.validation_type)] !== false
+      : isItemAvailable(selected)
+    : true;
   const bulkLines = bulkEntries.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const bulkPrice = selected?.id === 'validation'
     ? prices[validationServiceKey(values.validation_type)]
@@ -822,7 +828,7 @@ export default function VerificationPage({ mode, initialService }: { mode: Mode;
                 </div>
                 {bulkMode ? (
                   <div className="mt-5 space-y-4">
-                    {leaf.id === 'validation' && <label className="block font-body text-sm font-medium text-ink-600">Validation type<select className="mt-1 w-full rounded-xl border border-parchment-line bg-cream p-3" value={values.validation_type ?? 'nin_validation'} onChange={(e) => setValues((v) => ({ ...v, validation_type: e.target.value }))}>{VALIDATION_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label} — {money(prices[t.serviceKey])}</option>)}</select></label>}
+                    {leaf.id === 'validation' && <label className="block font-body text-sm font-medium text-ink-600">Validation type<select className="mt-1 w-full rounded-xl border border-parchment-line bg-cream p-3" value={values.validation_type ?? 'nin_validation'} onChange={(e) => setValues((v) => ({ ...v, validation_type: e.target.value }))}>{VALIDATION_TYPES.map((t) => <option key={t.value} value={t.value} disabled={activeServices !== null && !activeServices[t.serviceKey]}>{t.label} — {activeServices?.[t.serviceKey] === false ? 'Not available' : money(prices[t.serviceKey])}</option>)}</select></label>}
                     {leaf.id === 'ipe' && <label className="block font-body text-sm font-medium text-ink-600">IPE type<select className="mt-1 w-full rounded-xl border border-parchment-line bg-cream p-3" value={values.ipe_type ?? 'inprocessing_error'} onChange={(e) => setValues((v) => ({ ...v, ipe_type: e.target.value }))}>{IPE_TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select></label>}
                     <label className="block font-body text-sm font-medium text-ink-600">{leaf.id === 'validation' ? 'Enter NINs (one per line)' : 'Enter Tracking IDs (one per line)'}
                       <textarea required rows={7} value={bulkEntries} onChange={(e) => setBulkEntries(e.target.value)} placeholder={leaf.id === 'validation' ? 'Enter one NIN per line' : 'Enter one Tracking ID per line\nTRACK001\nTRACK002\nTRACK003'} className="mt-2 w-full rounded-xl border border-parchment-line bg-cream p-3 font-mono text-sm outline-none focus:border-gold-500" />
@@ -853,8 +859,9 @@ export default function VerificationPage({ mode, initialService }: { mode: Mode;
                           <button
                             key={t.value}
                             type="button"
+                            disabled={activeServices !== null && !activeServices[t.serviceKey]}
                             onClick={() => setValues((v) => ({ ...v, [field]: t.value }))}
-                            className={`rounded-xl border p-3 text-left text-xs font-semibold transition ${values[field] === t.value || (!values[field] && t.value === 'nin_validation') ? 'border-[#8b6914] bg-[#6b4f0b] text-white' : 'border-parchment-line bg-cream text-ink hover:border-gold-500'}`}
+                            className={`rounded-xl border p-3 text-left text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${values[field] === t.value || (!values[field] && t.value === 'nin_validation') ? 'border-[#8b6914] bg-[#6b4f0b] text-white' : 'border-parchment-line bg-cream text-ink hover:border-gold-500'}`}
                           >
                             <span className="block">{t.label}</span>
                             <span className={`mt-1 block text-[11px] font-bold ${values[field] === t.value || (!values[field] && t.value === 'nin_validation') ? 'text-[#ffe9a3]' : 'text-gold-700'}`}>
@@ -938,7 +945,7 @@ export default function VerificationPage({ mode, initialService }: { mode: Mode;
                     {field === 'gender' ? (
                       <select required className="mt-1 w-full rounded-xl border border-parchment-line bg-cream p-3 text-ink outline-none focus:border-gold-500" value={values[field] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [field]: e.target.value }))}><option value="">Select gender</option><option value="MALE">Male</option><option value="FEMALE">Female</option></select>
                     ) : field === 'validation_type' ? (
-                      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">{VALIDATION_TYPES.map((t) => <button key={t.value} type="button" onClick={() => setValues((v) => ({ ...v, [field]: t.value }))} className={`rounded-xl border p-3 text-left text-xs font-semibold transition ${values[field] === t.value || (!values[field] && t.value === 'nin_validation') ? 'border-[#8b6914] bg-[#6b4f0b] text-white' : 'border-parchment-line bg-cream text-ink hover:border-gold-500'}`}><span className="block">{t.label}</span><span className="mt-1 block text-[11px] font-bold">{money(prices[t.serviceKey])}</span></button>)}</div>
+                      <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">{VALIDATION_TYPES.map((t) => <button key={t.value} type="button" disabled={activeServices !== null && !activeServices[t.serviceKey]} onClick={() => setValues((v) => ({ ...v, [field]: t.value }))} className={`rounded-xl border p-3 text-left text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50 ${values[field] === t.value || (!values[field] && t.value === 'nin_validation') ? 'border-[#8b6914] bg-[#6b4f0b] text-white' : 'border-parchment-line bg-cream text-ink hover:border-gold-500'}`}><span className="block">{t.label}</span><span className="mt-1 block text-[11px] font-bold">{activeServices?.[t.serviceKey] === false ? 'Not available' : money(prices[t.serviceKey])}</span></button>)}</div>
                     ) : field === 'ipe_type' ? (
                       <select required className="mt-1 w-full rounded-xl border border-parchment-line bg-cream p-3 text-ink outline-none focus:border-gold-500" value={values[field] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [field]: e.target.value }))}><option value="">Select IPE type</option>{IPE_TYPES.map((type) => <option key={type.value} value={type.value}>{type.label}</option>)}</select>
                     ) : field === 'geo_political_zone' ? (

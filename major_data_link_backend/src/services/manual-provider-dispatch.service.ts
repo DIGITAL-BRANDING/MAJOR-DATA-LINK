@@ -23,6 +23,7 @@ const SERVICE_PROVIDERS: Record<string, Capabilities> = {
   NIN_VALIDATION_MODIFICATION: { techhub: true, abjiktech: true, franceverified: true, verifyplatform: true },
   NIN_VALIDATION_PHOTO_ERROR: { techhub: true, abjiktech: true, franceverified: true, verifyplatform: true },
   NIN_VALIDATION_VNIN: { techhub: true, franceverified: true, verifyplatform: true },
+  NIN_VALIDATION_JAMB: { franceverified: true },
   NIN_VALIDATION_SIM: { techhub: true, verifyplatform: true },
   NIN_VALIDATION_UPDATE_RECORDS: { techhub: true, verifyplatform: true },
   NIN_PERSONALIZATION: { techhub: true, abjiktech: true, verifyplatform: true },
@@ -114,6 +115,7 @@ async function submitToProvider(service: string, provider: ManualDispatchProvide
     case 'NIN_VALIDATION_SIM':
     case 'NIN_VALIDATION_UPDATE_RECORDS':
     case 'NIN_VALIDATION_VNIN':
+    case 'NIN_VALIDATION_JAMB':
       return provider === 'verifyplatform'
         ? verifyPlatformService.submitNinValidation(requiredString(pii, 'nin'), validationType)
         : provider === 'franceverified'
