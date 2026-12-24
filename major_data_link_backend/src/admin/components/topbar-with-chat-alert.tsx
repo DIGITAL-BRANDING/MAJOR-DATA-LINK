@@ -1,5 +1,6 @@
 import React from 'react';
 import GlobalChatAlert from './global-chat-alert.js';
+import AdminThemeSwitcher from './admin-theme-switcher.js';
 
 /**
  * AdminJS renders TopBar unconditionally, outside the page-specific
@@ -17,6 +18,7 @@ export default function TopBarWithChatAlert(props: Record<string, unknown> & { O
     <>
       <OriginalComponent {...rest} />
       <GlobalChatAlert />
+      <AdminThemeSwitcher />
     </>
   );
 }

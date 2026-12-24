@@ -4,14 +4,7 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/branding/favicon.png" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <!-- This app has its own light gold/cream/bronze theme (see src/index.css).
-         Without this, some Android browsers (Chrome's "Force Dark" / auto
-         dark theme for sites without one) heuristically re-color the whole
-         page, turning the light backgrounds and blue/white cards into an
-         illegible dark-brown mush. Declaring an explicit light-only scheme
-         tells the browser this page already has a considered color scheme,
-         so it leaves our colors alone. -->
-    <meta name="color-scheme" content="only light" />
+    <meta name="color-scheme" content="light dark" />
     <meta name="theme-color" content="#15100A" />
     <meta name="robots" content="index, follow, max-image-preview:large, max-snippet:-1, max-video-preview:-1" />
     <meta name="description" content="K-TECH SOLUTIONS provides secure Nigerian digital services: identity verification, business APIs, VTU data and airtime, CAC services, and WAEC, NECO and NABTEB result checking." />
@@ -36,6 +29,12 @@
          normal stylesheet has been applied. -->
     <script>
       (function () {
+        var theme = localStorage.getItem('mdl-app-theme');
+        if (theme === 'light' || theme === 'dark' || theme === 'gold') {
+          document.documentElement.setAttribute('data-app-theme', theme);
+        } else {
+          document.documentElement.setAttribute('data-app-theme', 'gold');
+        }
         if (/^\/(register|login|forgot-password|reset-password)$/.test(location.pathname)) {
           document.documentElement.setAttribute('data-critical-auth', 'true');
         }

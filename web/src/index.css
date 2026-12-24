@@ -1,11 +1,60 @@
 @import "tailwindcss";
 
-/* Belt-and-suspenders alongside the <meta name="color-scheme"> tag in
-   index.html: tells every browser (not just ones that read the meta tag)
-   that this site is light-only, so it isn't auto-inverted by a phone's
-   system-wide dark mode. */
 :root {
-  color-scheme: light only;
+  color-scheme: light;
+}
+
+/* Dashboard appearance preferences. Gold is the established default palette.
+   Theme tokens also flow into Tailwind's bg-cream/bg-parchment/text-ink
+   utilities, so page cards and forms follow the selected palette. */
+html[data-app-theme="light"] {
+  color-scheme: light;
+  --color-ink: #172033;
+  --color-ink-soft: #273449;
+  --color-ink-line: #d8e0ec;
+  --color-cream: #f7f9fc;
+  --color-parchment: #ffffff;
+  --color-parchment-line: #dce3ed;
+  --color-gold-50: #eff6ff;
+  --color-gold-100: #dbeafe;
+  --color-gold-200: #bfdbfe;
+  --color-gold-300: #93c5fd;
+  --color-gold-400: #60a5fa;
+  --color-gold-500: #3b82f6;
+  --color-gold-600: #2563eb;
+  --color-gold-700: #1d4ed8;
+  --color-bronze-500: #3b82f6;
+  --color-bronze-700: #1d4ed8;
+  --color-ink-900: #172033;
+  --color-ink-700: #34435a;
+  --color-ink-600: #52627a;
+  --color-ink-500: #66758b;
+  --color-ink-400: #8090a5;
+}
+
+html[data-app-theme="dark"] {
+  color-scheme: dark;
+  --color-ink: #f5f7fb;
+  --color-ink-soft: #e2e8f0;
+  --color-ink-line: #344256;
+  --color-cream: #0f1724;
+  --color-parchment: #172233;
+  --color-parchment-line: #334155;
+  --color-gold-50: #202b3c;
+  --color-gold-100: #303b4a;
+  --color-gold-200: #665a37;
+  --color-gold-300: #a18639;
+  --color-gold-400: #c8a940;
+  --color-gold-500: #d4af37;
+  --color-gold-600: #e2be48;
+  --color-gold-700: #f0d16d;
+  --color-bronze-500: #d4af37;
+  --color-bronze-700: #f0d16d;
+  --color-ink-900: #f5f7fb;
+  --color-ink-700: #dbe3ee;
+  --color-ink-600: #bcc8d8;
+  --color-ink-500: #94a3b8;
+  --color-ink-400: #7d8da3;
 }
 
 @theme {
@@ -109,6 +158,41 @@ select:focus-visible, textarea:focus-visible {
 .premium-subnav button:hover { color: #ffffff; background: rgba(112, 178, 255, .16); }
 .premium-logout { border-top: 1px solid rgba(244, 194, 58, .2); color: #ffb09a; }
 .premium-logout:hover { background: rgba(220, 75, 45, .13); color: #ffd0c4; }
+
+.app-shell { background: #f5f7fb; color: #172033; }
+.app-shell-header { border-bottom: 1px solid #dce3ed; background: rgba(255, 255, 255, .95); }
+html[data-app-theme="gold"] .app-shell { background: #fffaf0; color: #1c140b; }
+html[data-app-theme="gold"] .app-shell-header { border-color: #eaddb8; background: rgba(255, 250, 240, .96); }
+html[data-app-theme="light"] .app-shell { background: #f7f9fc; color: #172033; }
+html[data-app-theme="light"] .app-shell-header { border-color: #dce3ed; background: rgba(255, 255, 255, .96); }
+html[data-app-theme="dark"] .app-shell { background: #0f1724; color: #f5f7fb; }
+html[data-app-theme="dark"] .app-shell-header { border-color: #334155; background: rgba(17, 27, 42, .96); }
+html[data-app-theme="light"] .premium-sidebar { border-color: #dce3ed; background: #fff; box-shadow: 6px 0 22px rgba(15, 23, 42, .06); }
+html[data-app-theme="light"] .premium-sidebar .logo-mark { filter: none; }
+html[data-app-theme="light"] .premium-nav-link { color: #475569; }
+html[data-app-theme="light"] .premium-nav-link:hover { color: #1d4ed8; background: #eff6ff; }
+html[data-app-theme="light"] .premium-nav-link.is-active { color: #fff; background: linear-gradient(135deg, #2563eb, #1d4ed8); box-shadow: 0 5px 14px rgba(37, 99, 235, .2); }
+html[data-app-theme="light"] .premium-logout { border-color: #dce3ed; color: #c24135; }
+html[data-app-theme="dark"] .premium-sidebar { border-color: #334155; background: linear-gradient(155deg, #101b2b, #17283e 55%, #0c1522); box-shadow: 8px 0 24px rgba(0, 0, 0, .24); }
+html[data-app-theme="dark"] .premium-nav-link { color: #d6dfeb; }
+html[data-app-theme="dark"] .premium-nav-link:hover { color: #fff; background: rgba(212, 175, 55, .12); }
+html[data-app-theme="dark"] .premium-nav-link.is-active { color: #171106; background: linear-gradient(135deg, #d4af37, #f1d26e); }
+html[data-app-theme="dark"] .premium-logout { border-color: rgba(212, 175, 55, .22); }
+
+/* Fixed Tailwind white and slate surfaces inside signed-in pages. */
+html[data-app-theme="dark"] .app-shell [class~="bg-white"] { background-color: #172233 !important; }
+html[data-app-theme="dark"] .app-shell [class~="bg-slate-50"],
+html[data-app-theme="dark"] .app-shell [class~="bg-slate-100"] { background-color: #202d40 !important; }
+html[data-app-theme="dark"] .app-shell [class~="text-slate-900"],
+html[data-app-theme="dark"] .app-shell [class~="text-slate-800"],
+html[data-app-theme="dark"] .app-shell [class~="text-slate-700"],
+html[data-app-theme="dark"] .app-shell [class~="text-slate-600"],
+html[data-app-theme="dark"] .app-shell [class~="text-slate-500"] { color: #dbe3ee !important; }
+html[data-app-theme="dark"] .app-shell [class~="border-slate-100"],
+html[data-app-theme="dark"] .app-shell [class~="border-slate-200"],
+html[data-app-theme="dark"] .app-shell [class~="border-slate-300"] { border-color: #334155 !important; }
+html[data-app-theme="light"] .app-shell [class~="bg-cream"] { background-color: #f7f9fc !important; }
+html[data-app-theme="light"] .app-shell [class~="border-parchment-line"] { border-color: #dce3ed !important; }
 
 /* Gold/black "premium" service tiles (DashboardPage.tsx's ServiceTile).
    Scoped to this one class on purpose - everything else (page containers,
