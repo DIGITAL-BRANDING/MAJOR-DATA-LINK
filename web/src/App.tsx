@@ -1,50 +1,51 @@
-import { type ReactNode } from 'react';
+import { lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './lib/auth';
 import { SERVICES } from './lib/services';
-import ServiceGroupPage from './pages/ServiceGroupPage';
-import OtherVerificationsPage from './pages/OtherVerificationsPage';
-import LandingPage from './pages/LandingPage';
-import LoginPage from './pages/LoginPage';
-import ForgotPasswordPage from './pages/ForgotPasswordPage';
-import SetNewPasswordPage from './pages/SetNewPasswordPage';
-import RegisterPage from './pages/RegisterPage';
-import DashboardPage from './pages/DashboardPage';
-import BuyAirtimePage from './pages/BuyAirtimePage';
-import BuyDataPage from './pages/BuyDataPage';
-import ComingSoonPage from './pages/ComingSoonPage';
-import PrivacyRedirect from './pages/PrivacyRedirect';
-import ResultPinPage from './pages/ResultPinPage';
-import ResultCheckersPage from './pages/ResultCheckersPage';
-import VerificationPage from './pages/VerificationPage';
-import DataVerificationPage from './pages/DataVerificationPage';
-import NinModificationPage from './pages/NinModificationPage';
-import BvnCrmPage from './pages/BvnCrmPage';
-import VerifyAccountPage from './pages/VerifyAccountPage';
-import NewspaperPublicationPage from './pages/NewspaperPublicationPage';
-import BirthAttestationPage from './pages/BirthAttestationPage';
-import BvnModificationPage from './pages/BvnModificationPage';
-import FundWalletPage from './pages/FundWalletPage';
-import PaymentCallbackPage from './pages/PaymentCallbackPage';
-import DeliveriesPage from './pages/DeliveriesPage';
-import ReceiptPage from './pages/ReceiptPage';
-import ReferralPage from './pages/ReferralPage';
-import ProfilePage from './pages/ProfilePage';
-import PinSetupPage from './pages/PinSetupPage';
-import PartnerDashboardPage from './pages/PartnerDashboardPage';
-import PartnerApiDocsPage from './pages/PartnerApiDocsPage';
-import EnterpriseApiPage from './pages/EnterpriseApiPage';
-import EnterpriseRegistrationPage from './pages/EnterpriseRegistrationPage';
-import JambServicesPage from './pages/JambServicesPage';
-import CacServicesPage from './pages/CacServicesPage';
-import TinServicesPage from './pages/TinServicesPage';
-import SupportPage from './pages/SupportPage';
-import ServiceHistoryPage from './pages/ServiceHistoryPage';
-import WalletHistoryPage from './pages/WalletHistoryPage';
-import WalletTransferPage from './pages/WalletTransferPage';
-import SchoolWebsitePage from './pages/SchoolWebsitePage';
-import EducationServicesPage, { ReadingMaterialsPage } from './pages/EducationServicesPage';
-import ChatWidget from './components/ChatWidget';
+const ServiceGroupPage = lazy(() => import('./pages/ServiceGroupPage'));
+const OtherVerificationsPage = lazy(() => import('./pages/OtherVerificationsPage'));
+const LandingPage = lazy(() => import('./pages/LandingPage'));
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+const SetNewPasswordPage = lazy(() => import('./pages/SetNewPasswordPage'));
+const RegisterPage = lazy(() => import('./pages/RegisterPage'));
+const DashboardPage = lazy(() => import('./pages/DashboardPage'));
+const BuyAirtimePage = lazy(() => import('./pages/BuyAirtimePage'));
+const BuyDataPage = lazy(() => import('./pages/BuyDataPage'));
+const ComingSoonPage = lazy(() => import('./pages/ComingSoonPage'));
+const PrivacyRedirect = lazy(() => import('./pages/PrivacyRedirect'));
+const ResultPinPage = lazy(() => import('./pages/ResultPinPage'));
+const ResultCheckersPage = lazy(() => import('./pages/ResultCheckersPage'));
+const VerificationPage = lazy(() => import('./pages/VerificationPage'));
+const DataVerificationPage = lazy(() => import('./pages/DataVerificationPage'));
+const NinModificationPage = lazy(() => import('./pages/NinModificationPage'));
+const BvnCrmPage = lazy(() => import('./pages/BvnCrmPage'));
+const VerifyAccountPage = lazy(() => import('./pages/VerifyAccountPage'));
+const NewspaperPublicationPage = lazy(() => import('./pages/NewspaperPublicationPage'));
+const BirthAttestationPage = lazy(() => import('./pages/BirthAttestationPage'));
+const BvnModificationPage = lazy(() => import('./pages/BvnModificationPage'));
+const FundWalletPage = lazy(() => import('./pages/FundWalletPage'));
+const PaymentCallbackPage = lazy(() => import('./pages/PaymentCallbackPage'));
+const DeliveriesPage = lazy(() => import('./pages/DeliveriesPage'));
+const ReceiptPage = lazy(() => import('./pages/ReceiptPage'));
+const ReferralPage = lazy(() => import('./pages/ReferralPage'));
+const ProfilePage = lazy(() => import('./pages/ProfilePage'));
+const PinSetupPage = lazy(() => import('./pages/PinSetupPage'));
+const PartnerDashboardPage = lazy(() => import('./pages/PartnerDashboardPage'));
+const PartnerApiDocsPage = lazy(() => import('./pages/PartnerApiDocsPage'));
+const EnterpriseApiPage = lazy(() => import('./pages/EnterpriseApiPage'));
+const EnterpriseRegistrationPage = lazy(() => import('./pages/EnterpriseRegistrationPage'));
+const JambServicesPage = lazy(() => import('./pages/JambServicesPage'));
+const CacServicesPage = lazy(() => import('./pages/CacServicesPage'));
+const TinServicesPage = lazy(() => import('./pages/TinServicesPage'));
+const SupportPage = lazy(() => import('./pages/SupportPage'));
+const ServiceHistoryPage = lazy(() => import('./pages/ServiceHistoryPage'));
+const WalletHistoryPage = lazy(() => import('./pages/WalletHistoryPage'));
+const WalletTransferPage = lazy(() => import('./pages/WalletTransferPage'));
+const SchoolWebsitePage = lazy(() => import('./pages/SchoolWebsitePage'));
+const EducationServicesPage = lazy(() => import('./pages/EducationServicesPage'));
+const ReadingMaterialsPage = lazy(() => import('./pages/EducationServicesPage').then((module) => ({ default: module.ReadingMaterialsPage })));
+const ChatWidget = lazy(() => import('./components/ChatWidget'));
 
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isLoading, mustChangePassword, requiresLoginPinSetup, requiresTransactionPinSetup } = useAuth();
@@ -79,7 +80,8 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
-        <Routes>
+        <Suspense fallback={<div role="status" aria-live="polite" className="flex min-h-screen items-center justify-center bg-cream text-sm font-semibold text-ink-600">Loading K-Tech…</div>}>
+          <Routes>
           <Route path="/" element={<LandingPage />} />
           <Route path="/login" element={<LoginPage />} />
           <Route path="/forgot-password" element={<ForgotPasswordPage />} />
@@ -180,8 +182,9 @@ export default function App() {
             />
           ))}
           <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-        <ChatWidget />
+          </Routes>
+        </Suspense>
+        <Suspense fallback={null}><ChatWidget /></Suspense>
       </AuthProvider>
     </BrowserRouter>
   );

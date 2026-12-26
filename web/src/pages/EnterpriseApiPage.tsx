@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import SeoHead from '../components/SeoHead';
 import { ArrowRight, BadgeCheck, BarChart3, Building2, CheckCircle2, Code2, KeyRound, ShieldCheck, WalletCards, Webhook } from 'lucide-react';
 
 const serviceCards = [
@@ -16,10 +17,41 @@ const plans = [
   { key: 'enterprise', featured: false }
 ] as const;
 
+const apiDetails = [
+  { key: 'identity', docsSection: 'nin' },
+  { key: 'bvn', docsSection: 'bvn' },
+  { key: 'cac', docsSection: 'identity' },
+  { key: 'vtu', docsSection: 'data-airtime' },
+  { key: 'education', docsSection: 'result-pins' },
+  { key: 'operations', docsSection: 'wallet' }
+] as const;
+
 export default function EnterpriseApiPage() {
   const { t } = useTranslation();
   return (
     <main className="min-h-screen bg-slate-950 text-white">
+      <SeoHead
+        title="NIN & BVN Verification API, CAC and VTU API | K-TECH SOLUTIONS"
+        description="Integrate Nigerian NIN verification API, BVN verification and retrieval API, CAC business registration, VTU data and airtime, JAMB workflows and exam result tokens with K-TECH SOLUTIONS. Read partner API docs and apply for access."
+        path="/enterprise-api"
+        keywords={[
+          'K-TECH API', 'KTECH API', 'NIN verification API Nigeria', 'NIN lookup API', 'NIN validation API',
+          'BVN verification API Nigeria', 'BVN retrieval API', 'CAC registration API Nigeria',
+          'VTU API Nigeria', 'airtime API', 'data vending API', 'WAEC result token API',
+          'NECO token API', 'NABTEB token API', 'NBAIS token API', 'JAMB services API',
+          'identity verification API Nigeria', 'webhook API Nigeria'
+        ]}
+        schema={{
+          '@context': 'https://schema.org',
+          '@type': 'Service',
+          name: 'K-TECH SOLUTIONS Enterprise API',
+          serviceType: 'Nigerian identity verification and digital services API',
+          description: 'Partner API access for NIN and BVN verification, CAC business requests, VTU data and airtime, and supported examination services.',
+          provider: { '@id': 'https://k-tech.com.ng/#organization' },
+          areaServed: { '@type': 'Country', name: 'Nigeria' },
+          url: 'https://k-tech.com.ng/enterprise-api'
+        }}
+      />
       <header className="border-b border-white/10 bg-slate-950/90 backdrop-blur">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
           <Link to="/" className="flex items-center gap-3">
@@ -67,6 +99,30 @@ export default function EnterpriseApiPage() {
         <div className="max-w-2xl"><p className="text-sm font-bold uppercase tracking-[0.16em] text-cyan-300">{t('partnerPortal.enterpriseApi.servicesEyebrow')}</p><h2 className="mt-3 text-3xl font-black sm:text-4xl">{t('partnerPortal.enterpriseApi.servicesTitle')}</h2><p className="mt-4 text-slate-400">{t('partnerPortal.enterpriseApi.servicesBody')}</p></div>
         <div className="mt-10 grid gap-5 md:grid-cols-2 lg:grid-cols-4">
           {serviceCards.map(({ icon: Icon, key, tone }) => <article key={key} className="overflow-hidden rounded-2xl border border-white/10 bg-white/[0.05]"><div className={`bg-gradient-to-br ${tone} p-5`}><Icon size={25} /><h3 className="mt-10 text-xl font-bold">{t(`partnerPortal.enterpriseApi.services.${key}.title`)}</h3></div><p className="p-5 text-sm leading-6 text-slate-400">{t(`partnerPortal.enterpriseApi.services.${key}.body`)}</p></article>)}
+        </div>
+      </section>
+
+      <section className="border-y border-white/10 bg-slate-900/70">
+        <div className="mx-auto max-w-7xl px-5 py-16">
+          <div className="max-w-3xl">
+            <p className="text-sm font-bold uppercase tracking-[0.16em] text-cyan-300">{t('partnerPortal.enterpriseApi.apiDetailsEyebrow')}</p>
+            <h2 className="mt-3 text-3xl font-black sm:text-4xl">{t('partnerPortal.enterpriseApi.apiDetailsTitle')}</h2>
+            <p className="mt-4 leading-7 text-slate-300">{t('partnerPortal.enterpriseApi.apiDetailsBody')}</p>
+          </div>
+          <div className="mt-8 grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+            {apiDetails.map(({ key, docsSection }) => (
+              <article key={key} className="rounded-2xl border border-white/10 bg-white/[0.04] p-5">
+                <h3 className="font-bold text-white">{t(`partnerPortal.enterpriseApi.apiDetails.${key}.title`)}</h3>
+                <p className="mt-2 text-sm leading-6 text-slate-400">{t(`partnerPortal.enterpriseApi.apiDetails.${key}.body`)}</p>
+                <Link to={`/partner-docs#${docsSection}`} className="mt-3 inline-flex text-sm font-semibold text-cyan-300 hover:text-cyan-200">
+                  {t('partnerPortal.enterpriseApi.viewDocs')}
+                </Link>
+              </article>
+            ))}
+          </div>
+          <Link to="/partner-docs" className="mt-7 inline-flex rounded-xl border border-cyan-300/50 px-5 py-3 text-sm font-bold text-cyan-200 hover:bg-cyan-300/10">
+            {t('partnerPortal.enterpriseApi.viewDocs')}
+          </Link>
         </div>
       </section>
 

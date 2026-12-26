@@ -33,6 +33,17 @@ const en = {
         wallet: { title: 'Wallet funding', body: 'Fund your partner wallet using a dedicated account or a secure one-off transfer flow.' },
         async: { title: 'Async operations', body: 'Submit long-running requests and receive signed webhook updates when they resolve.' }
       },
+      apiDetailsEyebrow: 'Partner API catalogue',
+      apiDetailsTitle: 'NIN, BVN, CAC, VTU and education service endpoints',
+      apiDetailsBody: 'K-TECH SOLUTIONS provides a partner API for Nigerian businesses that need identity checks and digital service fulfilment. Endpoint availability depends on your approved partner access and enabled services. Review the live integration guide for request fields, pricing and response formats.',
+      apiDetails: {
+        identity: { title: 'NIN services API', body: 'Integrate NIN verification by NIN or phone, supported NIN slip tiers, validation, personalization, IPE clearance and request-status checks.' },
+        bvn: { title: 'BVN services API', body: 'Access supported BVN slip verification and BVN retrieval workflows with partner references, wallet billing and transaction status.' },
+        cac: { title: 'CAC business services API', body: 'Submit supported CAC business registration requests, attach the required applicant information and check request status or delivered files.' },
+        vtu: { title: 'VTU, data and airtime API', body: 'List available network data plans, check plan categories and purchase data or airtime through authenticated endpoints.' },
+        education: { title: 'JAMB and exam-token API', body: 'Submit supported JAMB service requests and purchase available WAEC, NECO, NABTEB and NBAIS result-checker tokens.' },
+        operations: { title: 'Wallet, transactions and webhooks', body: 'Check partner wallet balances, review transaction references and receive signed webhook updates for supported service events.' }
+      },
       accessEyebrow: 'Access plans',
       accessTitle: 'Choose the operating model that fits your business',
       accessBody: 'Your approved plan is attached to your company account. Enterprise pricing can be negotiated per partner and is visible only inside your portal.',

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Trans, useTranslation } from 'react-i18next';
 import LanguageSwitcher from '../components/LanguageSwitcher';
+import SeoHead from '../components/SeoHead';
 import { API_BASE as SHARED_API_BASE } from '../lib/api';
 import {
   AlertTriangle,
@@ -44,13 +45,30 @@ export default function PartnerApiDocsPage() {
   const { t } = useTranslation();
   const [active, setActive] = useState('auth');
 
-  function scrollTo(id: string) {
-    setActive(id);
-    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-  }
-
   return (
     <main className="min-h-screen bg-slate-50 text-slate-900">
+      <SeoHead
+        title="K-TECH Partner API Documentation | NIN, BVN, CAC, VTU & Exam APIs"
+        description="Technical documentation for K-TECH SOLUTIONS partner APIs: NIN verification, BVN slips and retrieval, NIN validation and personalization, CAC requests, data, airtime, JAMB services, and WAEC, NECO, NABTEB and NBAIS result tokens."
+        path="/partner-docs"
+        keywords={[
+          'K-TECH API documentation', 'KTECH partner API docs', 'NIN API endpoint', 'NIN verification API docs',
+          'BVN API endpoint', 'BVN verification API docs', 'BVN retrieval API', 'NIN validation API',
+          'NIN personalization API', 'CAC API endpoint', 'VTU API documentation', 'airtime API endpoint',
+          'data API endpoint', 'WAEC PIN API', 'NECO token API', 'NABTEB PIN API', 'NBAIS token API',
+          'JAMB API Nigeria', 'partner webhook API'
+        ]}
+        schema={{
+          '@context': 'https://schema.org',
+          '@type': 'TechArticle',
+          headline: 'K-TECH SOLUTIONS Partner API Documentation',
+          description: 'Integration guide for K-TECH NIN, BVN, CAC, VTU, JAMB, result-token and webhook endpoints.',
+          author: { '@type': 'Organization', name: 'K-TECH SOLUTIONS' },
+          publisher: { '@id': 'https://k-tech.com.ng/#organization' },
+          mainEntityOfPage: 'https://k-tech.com.ng/partner-docs',
+          inLanguage: 'en-NG'
+        }}
+      />
       <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-6xl items-center justify-between px-5 py-3">
           <div>
@@ -70,15 +88,17 @@ export default function PartnerApiDocsPage() {
         </div>
         <nav className="mx-auto flex max-w-6xl gap-1 overflow-x-auto px-5 pb-3 text-sm">
           {SECTIONS.map((s) => (
-            <button
+            <a
               key={s.id}
-              onClick={() => scrollTo(s.id)}
+              href={`#${s.id}`}
+              onClick={() => setActive(s.id)}
+              aria-current={active === s.id ? 'location' : undefined}
               className={`shrink-0 rounded-full px-3 py-1.5 font-semibold transition ${
                 active === s.id ? 'bg-brand-700 text-white' : 'text-slate-500 hover:bg-slate-100'
               }`}
             >
               {t(`partnerPortal.docs.sections.${s.key}`)}
-            </button>
+            </a>
           ))}
         </nav>
       </header>

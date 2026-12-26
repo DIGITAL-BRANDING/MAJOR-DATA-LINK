@@ -33,6 +33,17 @@ const ha = {
         wallet: { title: 'Wallet funding', body: 'Caji partner wallet da dedicated account ko secure one-off transfer flow.' },
         async: { title: 'Async operations', body: 'Tura requests masu ɗaukar lokaci sannan ka karɓi signed webhook updates idan sun kammala.' }
       },
+      apiDetailsEyebrow: 'Jerin partner API',
+      apiDetailsTitle: 'NIN, BVN, CAC, VTU da education service endpoints',
+      apiDetailsBody: 'K-TECH SOLUTIONS tana samar da partner API ga kasuwancin Najeriya da ke buƙatar identity checks da digital service fulfilment. Samuwar endpoint tana dogara da access da aka amince wa partner da services da aka kunna. Duba integration guide domin request fields, farashi da response formats.',
+      apiDetails: {
+        identity: { title: 'NIN services API', body: 'Haɗa NIN verification ta NIN ko waya, supported NIN slip tiers, validation, personalization, IPE clearance da duba request status.' },
+        bvn: { title: 'BVN services API', body: 'Yi amfani da supported BVN slip verification da BVN retrieval workflows tare da partner references, wallet billing da transaction status.' },
+        cac: { title: 'CAC business services API', body: 'Tura supported CAC business registration requests, saka bayanan applicant da duba status ko fayilolin da aka kammala.' },
+        vtu: { title: 'VTU, data da airtime API', body: 'Duba data plans na networks, duba plan categories sannan ka sayi data ko airtime ta authenticated endpoints.' },
+        education: { title: 'JAMB da exam-token API', body: 'Tura supported JAMB service requests kuma ka sayi WAEC, NECO, NABTEB da NBAIS result-checker tokens da suke available.' },
+        operations: { title: 'Wallet, transactions da webhooks', body: 'Duba partner wallet balance, bi transaction references da karɓar signed webhook updates ga supported service events.' }
+      },
       accessEyebrow: 'Tsare-tsaren access',
       accessTitle: 'Zaɓi tsarin da ya dace da kasuwancinka',
       accessBody: 'An haɗa plan ɗinka da company account ɗinka. Ana iya tattauna enterprise pricing ga kowane partner kuma shi kaɗai zai gan shi a portal ɗinsa.',

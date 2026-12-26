@@ -27,6 +27,7 @@ import { CONTACT, ANDROID_APK_URL } from '../lib/contact';
 import HeroSlider, { type HeroSlide } from '../components/HeroSlider';
 import TrustStats from '../components/TrustStats';
 import LiveChatButton from '../components/LiveChatButton';
+import SeoHead from '../components/SeoHead';
 import { LANDING_STATS } from '../lib/landing-stats';
 
 // This page's own contact details — see the note by the footer section
@@ -81,6 +82,9 @@ const TXT = {
     ],
     servicesTitle: 'Ayyukan Mu (Our Services)',
     servicesSubtitle: 'Zabi sabis din da kake bukata, ka fara amfani da shi yanzu — kai tsaye daga account dinka.',
+    apiSeoTitle: 'NIN, BVN, CAC da VTU APIs na K-Tech',
+    apiSeoBody: 'K-Tech Solutions tana samar da API services ga kasuwanci da developers a Najeriya. Approved partners za su iya haɗa NIN verification, BVN verification da retrieval, CAC business registration, data da airtime VTU, da WAEC, NECO, NABTEB da NBAIS result tokens ta API guda.',
+    apiSeoLink: 'Duba K-Tech API services da technical documentation',
     aboutTitle: 'Game da Mu (About Us)',
     aboutSubtitle: 'K-Tech Solutions kamfani ne na fasahar zamani wanda aka gina domin sauki da amincin ayyukan ka na yau da kullum.',
     about: [
@@ -179,6 +183,9 @@ const TXT = {
     ],
     servicesTitle: 'Our Services',
     servicesSubtitle: 'Pick the service you need and get started right away — straight from your account.',
+    apiSeoTitle: 'NIN, BVN, CAC and VTU APIs by K-Tech',
+    apiSeoBody: 'K-Tech Solutions provides business APIs for Nigerian platforms and developers. Approved partners can integrate NIN verification and identity workflows, BVN verification and retrieval, CAC business registration, VTU data and airtime, and WAEC, NECO, NABTEB and NBAIS result tokens through one partner API.',
+    apiSeoLink: 'Explore K-Tech API services and technical documentation',
     aboutTitle: 'About Us',
     aboutSubtitle: 'K-Tech Solutions provides fast, reliable digital services for everyday transactions.',
     about: [
@@ -293,6 +300,26 @@ export default function LandingPage() {
 
   return (
     <div className="mdl-landing">
+      <SeoHead
+        title="K-TECH SOLUTIONS | NIN, BVN, CAC & VTU Services and APIs in Nigeria"
+        description="K-TECH SOLUTIONS (K-Tech, KTECH) offers NIN and BVN services, partner verification APIs, CAC business registration, VTU data and airtime, and WAEC, NECO, NABTEB and NBAIS result tokens in Nigeria."
+        path="/"
+        keywords={[
+          'K-TECH', 'KTECH', 'K-Tech Solutions', 'K Tech Nigeria', 'NIN services Nigeria',
+          'NIN verification API', 'NIN API Nigeria', 'BVN services Nigeria', 'BVN API Nigeria',
+          'BVN verification API', 'CAC services Nigeria', 'CAC business registration API',
+          'VTU Nigeria', 'airtime API Nigeria', 'data API Nigeria', 'WAEC token API',
+          'NECO token API', 'NABTEB token API', 'NBAIS token API', 'JAMB services'
+        ]}
+        schema={{
+          '@context': 'https://schema.org',
+          '@type': 'WebSite',
+          name: 'K-TECH SOLUTIONS',
+          alternateName: ['K-Tech', 'KTECH', 'K-TECH'],
+          url: 'https://k-tech.com.ng/',
+          publisher: { '@id': 'https://k-tech.com.ng/#organization' }
+        }}
+      />
       {/* Header */}
       <header>
         <div className="navbar">
@@ -537,6 +564,18 @@ export default function LandingPage() {
           </div>
         </div>
       </div>
+
+      <section className="how-section" aria-labelledby="api-services-heading">
+        <div className="container" style={{ margin: '0 auto', paddingTop: 44, paddingBottom: 44 }}>
+          <div className="section-title">
+            <h2 id="api-services-heading">{L.apiSeoTitle}</h2>
+            <p>{L.apiSeoBody}</p>
+            <Link to="/enterprise-api" className="btn-card" style={{ display: 'inline-flex', width: 'auto', marginTop: 16 }}>
+              {L.apiSeoLink}
+            </Link>
+          </div>
+        </div>
+      </section>
 
       {/* About Us — new section so the "Game da Mu" nav link actually goes somewhere */}
       <section className="about-section" id="about">

@@ -3,6 +3,7 @@ import { Link, useNavigate } from 'react-router-dom';
 import { useTranslation } from 'react-i18next';
 import LanguageSwitcher from '../components/LanguageSwitcher';
 import { API_BASE } from '../lib/api';
+import SeoHead from '../components/SeoHead';
 import { ArrowLeft, ArrowRight, Building2, CheckCircle2, Code2, KeyRound, LoaderCircle, Mail, Phone, ShieldCheck } from 'lucide-react';
 
 const PORTAL_BASE = `${API_BASE}/api/partner-portal`;
@@ -119,6 +120,16 @@ export default function EnterpriseRegistrationPage() {
 
   return (
     <main className="min-h-screen bg-slate-950 text-white">
+      <SeoHead
+        title="Apply for K-TECH Partner API Access | NIN, BVN, CAC & VTU"
+        description="Apply for K-TECH SOLUTIONS enterprise API access in Nigeria. Request NIN and BVN verification APIs, CAC business services, VTU data and airtime, JAMB workflows, and exam-token integrations for your platform."
+        path="/partner-register"
+        keywords={[
+          'K-TECH partner API access', 'KTECH API registration', 'NIN API partner Nigeria',
+          'BVN API integration Nigeria', 'CAC API partner', 'VTU API integration',
+          'Nigerian verification API onboarding', 'data airtime API partner'
+        ]}
+      />
       <header className="border-b border-white/10">
         <div className="mx-auto flex max-w-7xl items-center justify-between px-5 py-4">
           <Link to="/enterprise-api" className="flex items-center gap-3"><span className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-400 text-slate-950"><Code2 size={22} /></span><span><strong className="block text-sm">K-Tech Solutions</strong><small className="text-xs text-slate-400">Enterprise API onboarding</small></span></Link>
