@@ -40,18 +40,77 @@ function str(value: unknown): string | undefined {
   return trimmed.length > 0 && trimmed !== '****' ? trimmed : undefined;
 }
 
-/** FranceVerified uses different casing across its NIN endpoints. */
+function normalizedKey(value: string): string {
+  return value.toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+/** FranceVerified uses different casing and separators across endpoints. */
 function firstString(source: Record<string, unknown>, ...keys: string[]): string | undefined {
   for (const key of keys) {
     const direct = str(source[key]);
     if (direct) return direct;
-    const match = Object.keys(source).find((candidate) => candidate.toLowerCase() === key.toLowerCase());
+    const normalized = normalizedKey(key);
+    const match = Object.keys(source).find((candidate) => normalizedKey(candidate) === normalized);
     if (match) {
       const value = str(source[match]);
       if (value) return value;
     }
   }
   return undefined;
+}
+
+function asRecord(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+/**
+ * FranceVerified sometimes wraps identity fields in `data`, `response`, or
+ * another endpoint-specific object. Pick the deepest record with the most
+ * recognizable identity fields without exposing provider metadata in a slip.
+ */
+function identityPayload(value: unknown, depth = 0): Record<string, unknown> {
+  if (depth >= 5) return asRecord(value) ?? {};
+  if (Array.isArray(value)) {
+    let best: Record<string, unknown> = {};
+    let bestScore = 0;
+    for (const child of value) {
+      if (!asRecord(child)) continue;
+      const candidate = identityPayload(child, depth + 1);
+      const candidateScore = Object.keys(candidate).filter((key) => [
+        'firstname', 'middlename', 'lastname', 'surname', 'fullname', 'name', 'bvn',
+        'idnumber', 'gender', 'birthday', 'birthdate', 'dateofbirth', 'phone',
+        'phonenumber', 'photo', 'image', 'nameoncard'
+      ].includes(normalizedKey(key))).length;
+      if (candidateScore > bestScore) {
+        best = candidate;
+        bestScore = candidateScore;
+      }
+    }
+    return best;
+  }
+  const source = asRecord(value);
+  if (!source) return {};
+  const identityKeys = new Set([
+    'firstname', 'middlename', 'lastname', 'surname', 'fullname', 'name', 'bvn',
+    'idnumber', 'gender', 'birthday', 'birthdate', 'dateofbirth', 'phone',
+    'phonenumber', 'photo', 'image', 'nameoncard'
+  ]);
+  const score = (record: Record<string, unknown>) => Object.keys(record)
+    .reduce((total, key) => total + (identityKeys.has(normalizedKey(key)) ? 1 : 0), 0);
+  let best = source;
+  let bestScore = score(source);
+  for (const child of Object.values(source)) {
+    if (!asRecord(child) && !Array.isArray(child)) continue;
+    const candidate = identityPayload(child, depth + 1);
+    const candidateScore = score(candidate);
+    if (candidateScore > bestScore) {
+      best = candidate;
+      bestScore = candidateScore;
+    }
+  }
+  return best;
 }
 
 function embeddedPhoto(source: Record<string, unknown>): string | undefined {
@@ -207,31 +266,40 @@ export const franceverifiedSlipAdapter = {
     if (!result.ok || !result.data) {
       return { ok: false, message: result.message, raw: result.raw };
     }
-    const d = result.data as Record<string, unknown>;
+    const d = identityPayload(result.data);
+    const returnedName = firstString(d, 'fullName', 'customerName', 'name');
+    const nameParts = returnedName?.split(/\s+/).filter(Boolean) ?? [];
+    const firstName = firstString(d, 'firstName', 'firstname') ?? nameParts[0];
+    const lastName = firstString(d, 'lastName', 'surname', 'lastname') ?? (nameParts.length > 1 ? nameParts[nameParts.length - 1] : undefined);
+    const middleName = firstString(d, 'middleName', 'middlename') ?? (nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : undefined);
     const fields = fieldsFromRaw(d, [
-        { label: 'First Name', value: firstString(d, 'firstName', 'firstname') },
-        { label: 'Middle Name', value: firstString(d, 'middleName', 'middlename') },
-        { label: 'Surname', value: firstString(d, 'lastName', 'surname', 'lastname') },
+        { label: 'First Name', value: firstName },
+        { label: 'Middle Name', value: middleName },
+        { label: 'Surname', value: lastName },
         { label: 'BVN', value: firstString(d, 'bvn', 'idNumber') ?? bvn },
-        { label: 'Gender', value: titleCaseGender(d.gender) },
+        { label: 'Gender', value: titleCaseGender(firstString(d, 'gender', 'sex')) },
         { label: 'Date of Birth', value: firstString(d, 'birthday', 'dateOfBirth', 'dob') },
-        { label: 'Phone', value: firstString(d, 'phoneNumber', 'phone') },
-        { label: 'Name on Card', value: firstString(d, 'nameOnCard') }
+        { label: 'Phone', value: firstString(d, 'phoneNumber', 'phone', 'mobile') },
+        { label: 'Name on Card', value: firstString(d, 'nameOnCard') ?? returnedName }
       ]);
     const slip = providerSlip(d, fields, embeddedPhoto(d));
     const native = findVerificationSlipArtifact(result.raw);
     if (native.pdfBase64 || native.pdfUrl) return { ok: true, message: result.message, ...slip, ...native, raw: result.raw };
-    if (!hasPersonalInfoFields(fields)) {
-      return { ok: false, message: 'The provider did not return sufficient BVN identity details.', raw: result.raw };
-    }
     const photo = embeddedPhoto(d);
     const photoMatch = photo?.match(/^(?:data:image\/(png|jpe?g);base64,)?([A-Za-z0-9+/=]+)$/i);
-    const pdfBase64 = await renderIdentitySlipPdf({
-      title: 'BVN Slip', subtitle: 'BVN identity verification',
-      reference: `BVN-${nanoid(10).toUpperCase()}`, fields, issuedAt: new Date(), tier,
-      photo: photoMatch ? { base64: photoMatch[2], format: photoMatch[1]?.toLowerCase() === 'png' ? 'png' : 'jpeg' } : undefined
-    });
-    return { ok: true, message: result.message, userData: slip.userData, pdfBase64, raw: result.raw };
+    try {
+      const pdfBase64 = await renderIdentitySlipPdf({
+        title: 'BVN Slip', subtitle: 'BVN identity verification',
+        reference: `BVN-${nanoid(10).toUpperCase()}`, fields, issuedAt: new Date(), tier,
+        photo: photoMatch ? { base64: photoMatch[2], format: photoMatch[1]?.toLowerCase() === 'png' ? 'png' : 'jpeg' } : undefined
+      });
+      return { ok: true, message: result.message, userData: slip.userData, pdfBase64, raw: result.raw };
+    } catch (error) {
+      // PDF rendering is a delivery problem, not a failed provider lookup.
+      // Preserve the confirmed result so callers cannot refund a successful BVN.
+      console.warn('[franceverified] BVN slip rendering failed after confirmed lookup', error instanceof Error ? error.message : 'unknown rendering error');
+      return { ok: true, message: result.message, userData: slip.userData, raw: result.raw };
+    }
   },
 
   /** FranceVerified's /bvn/verify/phone doc doesn't publish a full sample body - field names are best-effort from their "Returned Information" list; confirm against a live response and adjust if any come back empty. */

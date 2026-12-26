@@ -81,12 +81,14 @@ async function callPartnerSlipProvider(service: string, provider: VerificationPr
     let result = await call();
     if (result.ok) result = await adaptUnsupportedSlip(service, provider, result);
     if (result.ok && !result.pdfBase64 && !result.pdfUrl) {
-      const message = `${provider} returned identity details without a downloadable slip.`;
-      console.info('[partner-verification] provider timing', JSON.stringify({ service, provider, reference, duration_ms: Date.now() - startedAt, outcome: 'missing_original_document' }));
-      return { ...result, ok: false, message };
+      // Provider success is authoritative. Missing document bytes must not
+      // trigger fallback to another paid provider or reverse the wallet debit.
+      console.warn('[partner-verification] confirmed lookup has no downloadable slip artifact', JSON.stringify({ service, provider, reference }));
     }
     const outcome = typeof result === 'object' && result !== null && 'ok' in result
-      ? ((result as { ok?: unknown }).ok === true ? 'success' : 'failed')
+      ? ((result as { ok?: unknown }).ok === true
+          ? (result.pdfBase64 || result.pdfUrl ? 'success' : 'success_missing_slip')
+          : 'failed')
       : 'completed';
     console.info('[partner-verification] provider timing', JSON.stringify({ service, provider, reference, duration_ms: Date.now() - startedAt, outcome }));
     return result;

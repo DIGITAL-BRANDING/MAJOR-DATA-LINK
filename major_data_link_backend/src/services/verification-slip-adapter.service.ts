@@ -12,20 +12,10 @@ export async function adaptUnsupportedSlip(service: string, provider: string, re
   const personal = service === 'NIN_PERSONAL_INFO_SLIP' || service === 'NIN_PHONE_PERSONAL_INFO_SLIP';
   const basic = service === 'NIN_SLIP_BASIC';
   if (!personal && !basic) {
-    return result.pdfBase64 || result.pdfUrl
-      ? result
-      : {
-          ...result,
-          ok: false,
-          // The provider reported success and may already have charged us.
-          // Stop fallback here to avoid paying a second provider for the same
-          // lookup; the caller refunds the customer and logs the provider ref.
-          pending: result.ok === true,
-          stopFallback: result.ok === true,
-          message: result.ok === true
-            ? `${provider} confirmed the verification but the original slip was not returned. The request has been stopped to prevent a second provider charge; support will review the provider result.`
-            : `${provider} did not return its original downloadable slip.`
-        };
+    // A provider-confirmed lookup remains successful even when its slip file
+    // is missing. Treating an artifact delivery issue as a lookup failure can
+    // charge the next provider and reverse a request the first provider billed.
+    return result;
   }
   // These providers have native Basic endpoints. Keep their PDFs untouched.
   if (basic && (provider === 'hkverify' || provider === 'verifyplatform') && (result.pdfBase64 || result.pdfUrl)) return result;
