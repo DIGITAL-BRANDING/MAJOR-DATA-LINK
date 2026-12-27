@@ -82,6 +82,11 @@ const TXT = {
     ],
     servicesTitle: 'Ayyukan Mu (Our Services)',
     servicesSubtitle: 'Zabi sabis din da kake bukata, ka fara amfani da shi yanzu — kai tsaye daga account dinka.',
+    serviceGuideTitle: 'Karin bayani game da ayyukanmu',
+    serviceGuideSubtitle: 'Duba abin da kowanne sabis ya kunsa, yadda ake amfani da shi, da amsoshin tambayoyin da aka fi yi.',
+    serviceGuideLinks: {
+      nin: 'Ayyukan NIN', bvn: 'Ayyukan BVN', cac: 'Ayyukan CAC', tin: 'Ayyukan TIN', vtu: 'Airtime da Data VTU',
+    },
     apiSeoTitle: 'NIN, BVN, CAC da VTU APIs na K-Tech',
     apiSeoBody: 'K-Tech Solutions tana samar da API services ga kasuwanci da developers a Najeriya. Approved partners za su iya haɗa NIN verification, BVN verification da retrieval, CAC business registration, data da airtime VTU, da WAEC, NECO, NABTEB da NBAIS result tokens ta API guda.',
     apiSeoLink: 'Duba K-Tech API services da technical documentation',
@@ -183,6 +188,11 @@ const TXT = {
     ],
     servicesTitle: 'Our Services',
     servicesSubtitle: 'Pick the service you need and get started right away — straight from your account.',
+    serviceGuideTitle: 'Explore our service guides',
+    serviceGuideSubtitle: 'Learn what each service includes, how to get started, and find answers to common questions.',
+    serviceGuideLinks: {
+      nin: 'NIN services', bvn: 'BVN services', cac: 'CAC services', tin: 'TIN services', vtu: 'VTU airtime and data',
+    },
     apiSeoTitle: 'NIN, BVN, CAC and VTU APIs by K-Tech',
     apiSeoBody: 'K-Tech Solutions provides business APIs for Nigerian platforms and developers. Approved partners can integrate NIN verification and identity workflows, BVN verification and retrieval, CAC business registration, VTU data and airtime, and WAEC, NECO, NABTEB and NBAIS result tokens through one partner API.',
     apiSeoLink: 'Explore K-Tech API services and technical documentation',
@@ -563,6 +573,21 @@ export default function LandingPage() {
             </Link>
           </div>
         </div>
+
+        <section className="service-guide" aria-labelledby="service-guide-title">
+          <div>
+            <h3 id="service-guide-title">{L.serviceGuideTitle}</h3>
+            <p>{L.serviceGuideSubtitle}</p>
+          </div>
+          <nav aria-label={L.serviceGuideTitle}>
+            {(['nin', 'bvn', 'cac', 'tin', 'vtu'] as const).map((slug) => (
+              <a key={slug} href={`/services/${slug}/`}>
+                <span>{L.serviceGuideLinks[slug]}</span>
+                <span aria-hidden="true">→</span>
+              </a>
+            ))}
+          </nav>
+        </section>
       </div>
 
       <section className="how-section" aria-labelledby="api-services-heading">

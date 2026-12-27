@@ -279,6 +279,15 @@ export function createApp() {
   //     over. Without this, refreshing the browser on /dashboard would 404
   //     instead of reloading the app.
   const webAppDir = path.join(process.cwd(), 'public', 'app');
+  // Search landing pages are emitted as standalone, crawlable HTML by the
+  // Vite build. Serve the directory index before the SPA fallback claims it.
+  for (const slug of ['nin', 'bvn', 'cac', 'tin', 'vtu'] as const) {
+    app.get(`/services/${slug}`, (_req, res, next) => {
+      res.sendFile(path.join(webAppDir, 'services', slug, 'index.html'), { maxAge: '5m' }, (error) => {
+        if (error) next(error);
+      });
+    });
+  }
   const webStatic = express.static(webAppDir, {
     maxAge: '1y',
     immutable: true,
@@ -288,6 +297,9 @@ export function createApp() {
     setHeaders: (res, filePath) => {
       if (filePath.endsWith('robots.txt') || filePath.endsWith('sitemap.xml')) {
         res.setHeader('Cache-Control', 'public, max-age=3600');
+      }
+      if (filePath.includes(`${path.sep}services${path.sep}`) && path.basename(filePath) === 'index.html') {
+        res.setHeader('Cache-Control', 'public, max-age=300');
       }
       // The push service worker is NOT fingerprinted (browsers require a
       // fixed /sw.js URL), so the 1-year immutable default above would pin
