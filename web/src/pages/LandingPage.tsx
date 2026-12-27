@@ -32,7 +32,7 @@ import { LANDING_STATS } from '../lib/landing-stats';
 
 // This page's own contact details — see the note by the footer section
 // below for why these are kept separate from lib/contact.ts.
-const LANDING_EMAIL = 'kdbsolutions.company@gmail.com';
+const LANDING_EMAIL = 'support@k-tech.com.ng';
 const WHATSAPP_GROUP_URL = 'https://chat.whatsapp.com/FbMnh7Cj1jfBsXDJdoMT8d';
 
 const ABOUT_ICONS: Record<string, LucideIcon> = {
@@ -87,9 +87,17 @@ const TXT = {
     serviceGuideLinks: {
       nin: 'Ayyukan NIN', bvn: 'Ayyukan BVN', cac: 'Ayyukan CAC', tin: 'Ayyukan TIN', vtu: 'Airtime da Data VTU',
     },
-    apiSeoTitle: 'NIN, BVN, CAC da VTU APIs na K-Tech',
-    apiSeoBody: 'K-Tech Solutions tana samar da API services ga kasuwanci da developers a Najeriya. Approved partners za su iya haɗa NIN verification, BVN verification da retrieval, CAC business registration, data da airtime VTU, da WAEC, NECO, NABTEB da NBAIS result tokens ta API guda.',
-    apiSeoLink: 'Duba K-Tech API services da technical documentation',
+    apiSeoTitle: 'NIN, BVN, CAC, TIN da VTU APIs na K-Tech',
+    apiSeoBody: 'K-Tech Solutions tana samar da API services ga kasuwanci da developers a Najeriya. Approved partners za su iya haɗa NIN verification da identity workflows, BVN verification da retrieval, CAC registration da record checks, TIN requests da lookups, airtime da data VTU, da WAEC, NECO, NABTEB da NBAIS result tokens ta haɗin API guda.',
+    apiEyebrow: 'Ga masu gina manhajoji da kasuwanci',
+    apiTagsAria: 'Nau’o’in ayyukan API',
+    apiTagExams: 'Sakamakon jarrabawa',
+    apiPanelTitle: 'Ayyuka daban-daban, haɗin API guda',
+    apiPanelBody: 'Samu hanya guda ta haɗa ayyukan K-Tech da kasuwancinka.',
+    apiPortalAction: 'Duba API Portal',
+    apiPortalHint: 'Duba yadda ake haɗawa da fara amfani da API',
+    apiDocsAction: 'Karanta Partner Documentation',
+    apiDocsHint: 'Duba endpoints, bayanan request da amsoshin API',
     aboutTitle: 'Game da Mu (About Us)',
     aboutSubtitle: 'K-Tech Solutions kamfani ne na fasahar zamani wanda aka gina domin sauki da amincin ayyukan ka na yau da kullum.',
     about: [
@@ -193,9 +201,17 @@ const TXT = {
     serviceGuideLinks: {
       nin: 'NIN services', bvn: 'BVN services', cac: 'CAC services', tin: 'TIN services', vtu: 'VTU airtime and data',
     },
-    apiSeoTitle: 'NIN, BVN, CAC and VTU APIs by K-Tech',
-    apiSeoBody: 'K-Tech Solutions provides business APIs for Nigerian platforms and developers. Approved partners can integrate NIN verification and identity workflows, BVN verification and retrieval, CAC business registration, VTU data and airtime, and WAEC, NECO, NABTEB and NBAIS result tokens through one partner API.',
-    apiSeoLink: 'Explore K-Tech API services and technical documentation',
+    apiSeoTitle: 'NIN, BVN, CAC, TIN and VTU APIs by K-Tech',
+    apiSeoBody: 'K-Tech Solutions provides business APIs for Nigerian platforms and developers. Approved partners can connect supported NIN verification and identity workflows, BVN verification and retrieval, CAC registration and record checks, TIN requests and lookups, airtime and data VTU, and WAEC, NECO, NABTEB and NBAIS result tokens through one partner integration.',
+    apiEyebrow: 'For developers and businesses',
+    apiTagsAria: 'API service categories',
+    apiTagExams: 'Exam tokens',
+    apiPanelTitle: 'Multiple services. One API connection.',
+    apiPanelBody: 'Connect your business to supported K-Tech services through one partner integration.',
+    apiPortalAction: 'Explore the API portal',
+    apiPortalHint: 'See how to integrate and get started',
+    apiDocsAction: 'Read partner documentation',
+    apiDocsHint: 'Review endpoints, request fields and responses',
     aboutTitle: 'About Us',
     aboutSubtitle: 'K-Tech Solutions provides fast, reliable digital services for everyday transactions.',
     about: [
@@ -590,14 +606,47 @@ export default function LandingPage() {
         </section>
       </div>
 
-      <section className="how-section" aria-labelledby="api-services-heading">
-        <div className="container" style={{ margin: '0 auto', paddingTop: 44, paddingBottom: 44 }}>
-          <div className="section-title">
+      <section className="api-spotlight" aria-labelledby="api-services-heading">
+        <div className="api-spotlight-inner">
+          <div className="api-spotlight-copy">
+            <p className="api-spotlight-eyebrow">{L.apiEyebrow}</p>
             <h2 id="api-services-heading">{L.apiSeoTitle}</h2>
-            <p>{L.apiSeoBody}</p>
-            <Link to="/enterprise-api" className="btn-card" style={{ display: 'inline-flex', width: 'auto', marginTop: 16 }}>
-              {L.apiSeoLink}
-            </Link>
+            <p className="api-spotlight-description">{L.apiSeoBody}</p>
+            <div className="api-service-tags" aria-label={L.apiTagsAria}>
+              <span>NIN</span>
+              <span>BVN</span>
+              <span>CAC</span>
+              <span>TIN</span>
+              <span>VTU</span>
+              <span>{L.apiTagExams}</span>
+            </div>
+          </div>
+          <div className="api-spotlight-panel">
+            <div className="api-panel-heading">
+              <span className="api-panel-symbol" aria-hidden="true">K</span>
+              <div>
+                <h3>{L.apiPanelTitle}</h3>
+                <p>{L.apiPanelBody}</p>
+              </div>
+            </div>
+            <nav className="api-action-grid" aria-label="K-Tech API resources">
+              <Link to="/enterprise-api" className="api-action-card">
+                <span className="api-action-icon" aria-hidden="true">↗</span>
+                <span className="api-action-copy">
+                  <strong>{L.apiPortalAction}</strong>
+                  <small>{L.apiPortalHint}</small>
+                </span>
+                <span className="api-action-arrow" aria-hidden="true">→</span>
+              </Link>
+              <Link to="/partner-docs" className="api-action-card">
+                <span className="api-action-icon api-action-icon-secondary" aria-hidden="true">≡</span>
+                <span className="api-action-copy">
+                  <strong>{L.apiDocsAction}</strong>
+                  <small>{L.apiDocsHint}</small>
+                </span>
+                <span className="api-action-arrow" aria-hidden="true">→</span>
+              </Link>
+            </nav>
           </div>
         </div>
       </section>
