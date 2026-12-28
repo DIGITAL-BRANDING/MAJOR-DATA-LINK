@@ -253,6 +253,23 @@ model User {
   notifications        Notification[]
   assistantAuditEvents  AssistantAuditEvent[]
   deliveries            UserDelivery[]
+  virtualAccounts       UserVirtualAccount[]
+}
+
+/// Additional permanent funding accounts. The original User fields remain the
+/// primary account for existing clients and existing deposits.
+model UserVirtualAccount {
+  id            String   @id @default(uuid())
+  userId        String
+  provider      String
+  accountNumber String
+  bankName      String
+  accountName   String
+  createdAt     DateTime @default(now())
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, accountNumber])
+  @@index([userId, provider])
 }
 
 model Partner {

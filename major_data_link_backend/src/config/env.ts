@@ -242,8 +242,8 @@ const EnvSchema = z.object({
   // this defaults to KATPAY_SECRET_KEY unless you're given a distinct one.
   KATPAY_WEBHOOK_SECRET: z.string().optional(),
   // Bank code(s) passed as the `bankCode` array when creating a static virtual account
-  // (POST /v1/virtual-accounts). PalmPay is what KatPay's own docs example uses.
-  KATPAY_VIRTUAL_ACCOUNT_BANK_CODE: z.string().default('PALMPAY'),
+  // (POST /v1/virtual-accounts). KatPay lists WEMA and TITAN as active codes.
+  KATPAY_VIRTUAL_ACCOUNT_BANK_CODE: z.string().default('WEMA'),
   // Mirrors PAYSTACK_INSTANT_DVA_ENABLED - whether to provision a KatPay virtual
   // account for every new user immediately, with no BVN gate (KatPay's virtual-account
   // endpoint doesn't require one - just email/name/phone).

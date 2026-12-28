@@ -490,7 +490,7 @@ webhookRoutes.post('/katpay', async (req, res) => {
           if (partner) {
             await creditPartnerDirectDeposit({ reference, amountKobo, partnerId: partner.id, provider: 'katpay', channel: 'katpay_virtual_account' });
           } else {
-            await creditDirectDepositByAccountNumber({ reference, amountKobo, accountNumber, channel: 'katpay_virtual_account' });
+            await creditDirectDepositByAccountNumber({ reference, amountKobo, accountNumber, provider: 'katpay', channel: 'katpay_virtual_account' });
           }
         } catch (creditError) {
           console.error(

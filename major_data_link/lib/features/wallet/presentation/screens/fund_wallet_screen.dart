@@ -75,11 +75,21 @@ class _FundWalletScreenState extends ConsumerState<FundWalletScreen>
                           message:
                               'Pull down to refresh your wallet account details.',
                         ),
-                        data: (value) => _VirtualAccountPanel(
-                          bankName: value.virtualAccountBank,
-                          accountNumber: value.virtualAccountNumber,
-                          accountName: value.virtualAccountName,
-                          onCopy: _copy,
+                        data: (value) => Column(
+                          children: [
+                            if (value.virtualAccounts.isEmpty)
+                              _VirtualAccountPanel(onCopy: _copy)
+                            else
+                              for (final account in value.virtualAccounts) ...[
+                                _VirtualAccountPanel(
+                                  bankName: account.bank,
+                                  accountNumber: account.number,
+                                  accountName: account.name,
+                                  onCopy: _copy,
+                                ),
+                                const SizedBox(height: 10),
+                              ],
+                          ],
                         ),
                       ),
                       const SizedBox(height: 20),

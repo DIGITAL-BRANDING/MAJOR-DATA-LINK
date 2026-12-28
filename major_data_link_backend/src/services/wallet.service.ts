@@ -560,7 +560,16 @@ export async function creditDirectDepositByAccountNumber(params: {
   provider?: 'katpay' | 'zenithpay';
 }) {
   const accountNumber = params.accountNumber.trim();
-  const user = await prisma.user.findFirst({ where: { virtualAccountNumber: accountNumber } });
+  const provider = params.provider ?? 'katpay';
+  const extra = await prisma.userVirtualAccount.findUnique({
+    where: { provider_accountNumber: { provider, accountNumber } },
+    select: { userId: true }
+  });
+  const user = extra
+    ? await prisma.user.findUnique({ where: { id: extra.userId } })
+    : await prisma.user.findFirst({
+      where: { virtualAccountNumber: accountNumber, OR: [{ virtualAccountProvider: provider }, { virtualAccountProvider: null }] }
+    });
   if (!user) {
     throw new ApiError(
       404,
@@ -574,7 +583,6 @@ export async function creditDirectDepositByAccountNumber(params: {
   // an older transaction can legitimately already have the same text (for
   // example a name-and-account narration).  Keep it as the provider reference
   // and give our ledger entry a reference we own instead.
-  const provider = params.provider ?? 'katpay';
   const providerRef = `${provider}:virtual-account:${params.reference}`;
   const existing = await prisma.transaction.findFirst({
     where: {

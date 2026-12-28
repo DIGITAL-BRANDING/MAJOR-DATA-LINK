@@ -10,6 +10,8 @@ type KycStatusResponse = {
   virtual_account_number: string | null;
   virtual_account_bank: string | null;
   virtual_account_funding_paused?: boolean;
+  zenithpay_enabled?: boolean;
+  virtual_accounts?: Array<{ provider: string; account_number: string; bank_name: string | null }>;
 };
 
 /** Generates a customer's permanent dedicated account number using BVN. */
@@ -19,6 +21,11 @@ export default function VerifyAccountPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [copied, setCopied] = useState(false);
+  const displayAccount = status?.zenithpay_enabled
+    ? status.virtual_accounts?.find((account) => account.provider === 'zenithpay')
+    : undefined;
+  const accountNumber = displayAccount?.account_number ?? status?.virtual_account_number;
+  const bankName = displayAccount?.bank_name ?? status?.virtual_account_bank;
 
   useEffect(() => {
     api
@@ -39,6 +46,9 @@ export default function VerifyAccountPage() {
       const res = await api.post<{ data: KycStatusResponse }>('/kyc/bvn', { bvn });
       setStatus((prev) => ({ ...prev, ...res.data }) as KycStatusResponse);
       setBvn('');
+      // Refresh the account list after the successful assignment.
+      void api.get<{ data: KycStatusResponse }>('/kyc/status')
+        .then((latest) => setStatus(latest.data)).catch(() => {});
     } catch (e) {
       setError(e instanceof ApiError ? e.message : 'Verification failed. Please try again.');
     } finally {
@@ -47,13 +57,15 @@ export default function VerifyAccountPage() {
   }
 
   function copyAccount() {
-    if (!status?.virtual_account_number) return;
-    navigator.clipboard.writeText(status.virtual_account_number);
+    if (!accountNumber) return;
+    navigator.clipboard.writeText(accountNumber);
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   }
 
-  const hasAccount = Boolean(status?.virtual_account_number);
+  const hasAccount = status?.zenithpay_enabled
+    ? Boolean(status.virtual_accounts?.some((account) => account.provider === 'zenithpay'))
+    : Boolean(status?.virtual_account_number);
 
   return (
     <AppShell>
@@ -78,9 +90,9 @@ export default function VerifyAccountPage() {
               <div className="mt-3 flex items-center justify-between rounded-lg border border-parchment-line bg-cream px-4 py-3">
                 <div>
                   <span className="block font-body text-base font-extrabold uppercase tracking-wide text-brand-700">
-                    {status.virtual_account_bank}
+                  {bankName}
                   </span>
-                  <span className="font-mono text-lg font-bold text-ink">{status.virtual_account_number}</span>
+                  <span className="font-mono text-lg font-bold text-ink">{accountNumber}</span>
                 </div>
                 <button
                   onClick={copyAccount}

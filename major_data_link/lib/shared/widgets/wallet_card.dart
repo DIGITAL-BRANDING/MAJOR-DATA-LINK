@@ -4,6 +4,7 @@ import 'package:flutter_animate/flutter_animate.dart';
 import '../../core/constants/app_colors.dart';
 import '../../core/constants/app_dimensions.dart';
 import '../../core/utils/formatters.dart';
+import '../../features/wallet/domain/entities/wallet_entity.dart';
 
 class WalletCard extends StatelessWidget {
   const WalletCard({
@@ -17,6 +18,7 @@ class WalletCard extends StatelessWidget {
     this.onTransfer,
     this.isLoading = false,
     this.bankName,
+    this.virtualAccounts = const [],
   });
 
   final double balance;
@@ -33,11 +35,15 @@ class WalletCard extends StatelessWidget {
   // because it's only known once KYC/BVN verification has actually issued an
   // account - null (or the placeholder accountNumber) before that.
   final String? bankName;
+  final List<VirtualAccount> virtualAccounts;
 
   @override
   Widget build(BuildContext context) {
+    final firstAccount = virtualAccounts.isEmpty ? null : virtualAccounts.first;
+    final displayedBank = firstAccount?.bank ?? bankName;
     return Container(
-          height: AppDimensions.walletCardHeight,
+          height: AppDimensions.walletCardHeight +
+              (virtualAccounts.length > 1 ? (virtualAccounts.length - 1) * 66.0 : 0.0),
           margin: const EdgeInsets.symmetric(
             horizontal: AppDimensions.screenPaddingH,
           ),
@@ -237,7 +243,7 @@ class WalletCard extends StatelessWidget {
 
                       const SizedBox(height: 4),
                       Text(
-                        accountNumber,
+                        firstAccount?.number ?? accountNumber,
                         style: const TextStyle(
                           color: AppColors.neutral0,
                           fontSize: 18,
@@ -245,16 +251,29 @@ class WalletCard extends StatelessWidget {
                           letterSpacing: 1.2,
                         ),
                       ),
-                      if (bankName != null && bankName!.isNotEmpty) ...[
+                      if (displayedBank != null && displayedBank.isNotEmpty) ...[
                         const SizedBox(height: 2),
                         Text(
-                          bankName!,
+                          displayedBank,
                           style: TextStyle(
                             color: AppColors.neutral0.withValues(alpha: 0.7),
                             fontSize: 12,
                             fontWeight: FontWeight.w500,
                           ),
                         ),
+                      ],
+                      for (final account in virtualAccounts.skip(1)) ...[
+                        const SizedBox(height: 8),
+                        Text(
+                          account.provider == 'katpay' ? 'KatPay · Secondary' : account.bank ?? 'Virtual account',
+                          style: const TextStyle(color: Colors.white70, fontSize: 12),
+                        ),
+                        Text(
+                          account.number,
+                          style: const TextStyle(color: Colors.white, fontSize: 18, fontWeight: FontWeight.w800),
+                        ),
+                        if (account.bank != null && account.provider == 'katpay')
+                          Text(account.bank!, style: const TextStyle(color: Colors.white70, fontSize: 12)),
                       ],
 
                       const Spacer(),

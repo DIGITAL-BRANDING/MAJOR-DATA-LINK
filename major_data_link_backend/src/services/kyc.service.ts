@@ -53,7 +53,9 @@ export async function verifyBvnAndActivateWallet(params: {
 
   const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
 
-  if (user.kycStatus === KycStatus.VERIFIED && user.virtualAccountNumber) {
+  const useZenith = env.PAYMENT_PROVIDER === 'zenithpay' || Boolean(env.ZENITHPAY_API_KEY);
+  if (user.kycStatus === KycStatus.VERIFIED && user.virtualAccountNumber &&
+      (!useZenith || user.virtualAccountProvider === 'zenithpay')) {
     // Already done - return the existing account rather than re-running (and re-billing) verification.
     return {
       kycStatus: user.kycStatus,
@@ -70,7 +72,7 @@ export async function verifyBvnAndActivateWallet(params: {
     // ZenithPay's published dedicated-account API requires the user's BVN,
     // unlike the instant Paystack/KatPay paths. Do not create an account until
     // this KYC flow has collected it; the raw BVN is never persisted.
-    if (env.PAYMENT_PROVIDER === 'zenithpay') {
+    if (useZenith) {
       const account = await zenithpayService.assignDedicatedAccount({
         bvn,
         accountName: user.fullName,
@@ -79,6 +81,16 @@ export async function verifyBvnAndActivateWallet(params: {
         email: user.email
       });
       const bvnLast4 = bvn.slice(-4);
+      // Preserve any previously issued account when assigning the ZenithPay primary.
+      if (user.virtualAccountNumber && user.virtualAccountProvider !== 'zenithpay') {
+        await prisma.userVirtualAccount.createMany({
+          data: [{
+            userId, provider: user.virtualAccountProvider ?? 'paystack', accountNumber: user.virtualAccountNumber,
+            bankName: user.virtualAccountBank ?? '', accountName: user.virtualAccountName ?? user.fullName
+          }],
+          skipDuplicates: true
+        });
+      }
       await prisma.user.update({
         where: { id: userId },
         data: {

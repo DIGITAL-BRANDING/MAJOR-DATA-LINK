@@ -1,5 +1,17 @@
 import 'package:equatable/equatable.dart';
 
+class VirtualAccount extends Equatable {
+  const VirtualAccount({required this.provider, required this.number, this.bank, this.name});
+
+  final String provider;
+  final String number;
+  final String? bank;
+  final String? name;
+
+  @override
+  List<Object?> get props => [provider, number, bank, name];
+}
+
 class WalletEntity extends Equatable {
   const WalletEntity({
     required this.balance,
@@ -7,6 +19,7 @@ class WalletEntity extends Equatable {
     this.virtualAccountNumber,
     this.virtualAccountBank,
     this.virtualAccountName,
+    this.virtualAccounts = const [],
     this.lastUpdated,
   });
 
@@ -15,6 +28,7 @@ class WalletEntity extends Equatable {
   final String? virtualAccountNumber;
   final String? virtualAccountBank;
   final String? virtualAccountName;
+  final List<VirtualAccount> virtualAccounts;
   final DateTime? lastUpdated;
 
   double get totalBalance => balance + bonusBalance;
@@ -27,6 +41,7 @@ class WalletEntity extends Equatable {
     String? virtualAccountNumber,
     String? virtualAccountBank,
     String? virtualAccountName,
+    List<VirtualAccount>? virtualAccounts,
     DateTime? lastUpdated,
   }) {
     return WalletEntity(
@@ -35,6 +50,7 @@ class WalletEntity extends Equatable {
       virtualAccountNumber: virtualAccountNumber ?? this.virtualAccountNumber,
       virtualAccountBank: virtualAccountBank ?? this.virtualAccountBank,
       virtualAccountName: virtualAccountName ?? this.virtualAccountName,
+      virtualAccounts: virtualAccounts ?? this.virtualAccounts,
       lastUpdated: lastUpdated ?? this.lastUpdated,
     );
   }
@@ -46,6 +62,7 @@ class WalletEntity extends Equatable {
         virtualAccountNumber,
         virtualAccountBank,
         virtualAccountName,
+        virtualAccounts,
         lastUpdated,
       ];
 }

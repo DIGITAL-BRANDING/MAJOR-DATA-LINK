@@ -10,6 +10,7 @@ import { requirePinConfirmation, pinField } from '../lib/require-pin.js';
 import { notifyUser } from '../services/notification.service.js';
 import { lookupWalletTransferRecipient, transferWalletToUser } from '../services/user-wallet-transfer.service.js';
 import { paystackService } from '../services/paystack.service.js';
+import { userFundingAccounts } from '../services/user-virtual-account.service.js';
 import { createPendingFunding, creditWalletByReference, redeemCoupon } from '../services/wallet.service.js';
 // Dynamic transfers use DYNAMIC_FUNDING_PROVIDER; permanent virtual accounts
 // continue to use PAYMENT_PROVIDER. See payment-provider.service.ts.
@@ -31,7 +32,7 @@ walletRoutes.get('/balance', async (req, res) => {
   // Skipped entirely while VIRTUAL_ACCOUNT_FUNDING_ENABLED=false - no point
   // provisioning new accounts (or spending an API call on KatPay/Paystack) for
   // a number we're about to hide from the response anyway. See env.ts.
-  if (!user.virtualAccountNumber && env.VIRTUAL_ACCOUNT_FUNDING_ENABLED) {
+  if (env.VIRTUAL_ACCOUNT_FUNDING_ENABLED) {
     await provisionInstantVirtualAccount(user.id);
     user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
   }
@@ -43,6 +44,8 @@ walletRoutes.get('/balance', async (req, res) => {
     virtual_account_bank: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? user.virtualAccountBank : null,
     virtual_account_name: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? user.virtualAccountName : null,
     virtual_account_provider: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? user.virtualAccountProvider : null,
+    virtual_accounts: await userFundingAccounts(user.id, user),
+    zenithpay_enabled: Boolean(env.ZENITHPAY_API_KEY) || env.PAYMENT_PROVIDER === 'zenithpay',
     virtual_account_funding_paused: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? undefined : true
   });
 });
@@ -50,7 +53,7 @@ walletRoutes.get('/balance', async (req, res) => {
 walletRoutes.get('/virtual-account', async (req, res) => {
   let user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
 
-  if (!user.virtualAccountNumber && env.VIRTUAL_ACCOUNT_FUNDING_ENABLED) {
+  if (env.VIRTUAL_ACCOUNT_FUNDING_ENABLED) {
     await provisionInstantVirtualAccount(user.id);
     user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
   }
@@ -62,6 +65,8 @@ walletRoutes.get('/virtual-account', async (req, res) => {
     virtual_account_bank: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? user.virtualAccountBank : null,
     virtual_account_name: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? user.virtualAccountName : null,
     virtual_account_provider: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? user.virtualAccountProvider : null,
+    virtual_accounts: await userFundingAccounts(user.id, user),
+    zenithpay_enabled: Boolean(env.ZENITHPAY_API_KEY) || env.PAYMENT_PROVIDER === 'zenithpay',
     virtual_account_funding_paused: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? undefined : true
   });
 });

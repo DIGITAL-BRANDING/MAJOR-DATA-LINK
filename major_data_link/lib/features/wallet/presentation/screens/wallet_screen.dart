@@ -44,6 +44,7 @@ class WalletScreen extends ConsumerWidget {
                     name: '',
                     accountNumber: wallet.virtualAccountNumber ?? '----------',
                     bankName: wallet.virtualAccountBank,
+                    virtualAccounts: wallet.virtualAccounts,
                     isBalanceHidden: balanceHidden,
                     onToggleBalance: () =>
                         ref.read(balanceVisibilityProvider.notifier).state =
@@ -78,34 +79,34 @@ class WalletScreen extends ConsumerWidget {
 
                       // ── Virtual account ──────────────────────
                       walletAsync.whenData((wallet) {
-                            if (wallet.virtualAccountNumber == null) {
+                            if (wallet.virtualAccounts.isEmpty) {
                               return const SizedBox.shrink();
                             }
                             return Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(
-                                  'Virtual account',
+                                  'Virtual accounts',
                                   style: context.textTheme.titleSmall,
                                 ),
                                 const SizedBox(height: 12),
+                                for (final account in wallet.virtualAccounts) ...[
                                 KDCard(
                                   child: Column(
                                     children: [
                                       _AccountRow(
                                         label: 'Bank',
-                                        value: wallet.virtualAccountBank ?? '',
+                                        value: account.bank ?? '',
                                       ),
                                       const Divider(height: 16),
                                       _AccountRow(
                                         label: 'Account number',
-                                        value: wallet.virtualAccountNumber!,
+                                        value: account.number,
                                         showCopy: true,
                                         onCopy: () {
                                           Clipboard.setData(
                                             ClipboardData(
-                                              text:
-                                                  wallet.virtualAccountNumber!,
+                                              text: account.number,
                                             ),
                                           );
                                           context.showSnackBar(
@@ -116,12 +117,13 @@ class WalletScreen extends ConsumerWidget {
                                       const Divider(height: 16),
                                       _AccountRow(
                                         label: 'Account name',
-                                        value: wallet.virtualAccountName ?? '',
+                                        value: account.name ?? '',
                                       ),
                                     ],
                                   ),
                                 ).animate().fadeIn(delay: 200.ms),
                                 const SizedBox(height: 12),
+                                ],
                                 KDCard(
                                   backgroundColor: AppColors.primary50,
                                   border: Border.all(

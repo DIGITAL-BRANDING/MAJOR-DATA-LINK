@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { katpayService } from './katpay.service.js';
 import { paystackService } from './paystack.service.js';
 import { tryProvisionInstantVirtualAccount as provisionPaystackVirtualAccount } from './kyc.service.js';
+import { provisionAdditionalKatpayAccount } from './user-virtual-account.service.js';
 
 /**
  * Payment provider routing. PAYMENT_PROVIDER controls permanent virtual
@@ -55,13 +56,15 @@ async function provisionKatpayVirtualAccount(userId: string) {
  * branches no-op instantly once the user already has a virtualAccountNumber.
  */
 export async function provisionInstantVirtualAccount(userId: string) {
-  // ZenithPay requires a BVN in its only documented account-assignment API,
-  // so it is provisioned from the completed KYC flow instead of at signup.
-  if (env.PAYMENT_PROVIDER === 'zenithpay') return;
-  if (env.PAYMENT_PROVIDER === 'katpay') {
-    return provisionKatpayVirtualAccount(userId);
+  // ZenithPay requires BVN through the KYC flow. KatPay can be issued
+  // independently and never replaces the existing primary account.
+  if (env.PAYMENT_PROVIDER === 'zenithpay' || env.ZENITHPAY_API_KEY) {
+    await provisionAdditionalKatpayAccount(userId);
+    return;
   }
-  return provisionPaystackVirtualAccount(userId);
+  if (env.PAYMENT_PROVIDER === 'katpay') await provisionKatpayVirtualAccount(userId);
+  else await provisionPaystackVirtualAccount(userId);
+  await provisionAdditionalKatpayAccount(userId);
 }
 
 export type DynamicFundingAccount = {

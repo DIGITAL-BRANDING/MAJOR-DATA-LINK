@@ -35,6 +35,8 @@ function readBalanceHidden() {
 function providerLabel(provider?: string | null) {
   switch (provider) {
     case 'zenithpay': return 'ZenithPay (Primary)';
+    case 'katpay': return 'KatPay';
+    case 'paystack': return 'Paystack';
     default: return 'Account Number';
   }
 }
@@ -47,6 +49,13 @@ type WalletBalance = {
   virtual_account_name?: string | null;
   virtual_account_provider?: string | null;
   virtual_account_funding_paused?: boolean;
+  zenithpay_enabled?: boolean;
+  virtual_accounts?: Array<{
+    provider: string;
+    account_number: string;
+    bank_name: string | null;
+    account_name: string | null;
+  }>;
 };
 
 type Transaction = {
@@ -63,7 +72,7 @@ export default function DashboardPage() {
   const [wallet, setWallet] = useState<WalletBalance | null>(null);
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loadedTransactions, setLoadedTransactions] = useState(false);
-  const [copied, setCopied] = useState(false);
+  const [copiedAccount, setCopiedAccount] = useState<string | null>(null);
   const [balanceHidden, setBalanceHidden] = useState(readBalanceHidden);
   // null = "haven't heard back yet" - every tile renders as available
   // until proven otherwise, so a slow/failed request never falsely marks
@@ -176,13 +185,20 @@ export default function DashboardPage() {
     });
   }
 
-  function copyAccount() {
-    if (!wallet?.virtual_account_number) return;
-    navigator.clipboard.writeText(wallet.virtual_account_number);
-    setCopied(true);
+  function copyAccount(accountNumber: string) {
+    void navigator.clipboard.writeText(accountNumber).then(() => {
+      setCopiedAccount(accountNumber);
+      setTimeout(() => setCopiedAccount((current) => current === accountNumber ? null : current), 1500);
+    }).catch(() => {});
     setFastPollUntil(Date.now() + 5 * 60_000);
-    setTimeout(() => setCopied(false), 1500);
   }
+
+  const fundingAccounts = wallet?.virtual_accounts ?? (wallet?.virtual_account_number ? [{
+    provider: wallet.virtual_account_provider ?? 'paystack',
+    account_number: wallet.virtual_account_number,
+    bank_name: wallet.virtual_account_bank,
+    account_name: wallet.virtual_account_name ?? null
+  }] : []);
 
   // Shown only to first-timers (no transactions yet) — once someone has
   // actually bought something, they know how the site works and this just
@@ -251,45 +267,52 @@ export default function DashboardPage() {
 
           <div className="my-4 border-t border-white/15" />
 
-          {wallet?.virtual_account_number ? (
+          {fundingAccounts.length > 0 ? (
             <>
               <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
                 <div className="flex items-center gap-2">
                   <Landmark size={17} className="text-blue-100" />
-                  <span className="font-display text-base font-bold">Virtual Account</span>
+                  <span className="font-display text-base font-bold">Virtual Accounts</span>
                 </div>
-                {wallet.virtual_account_provider === 'zenithpay' && (
-                  <span className="font-body text-xs font-bold text-blue-50 sm:text-sm">ZenithPay (Primary)</span>
-                )}
+                <span className="font-body text-xs text-blue-100/75">Choose an account to fund your wallet</span>
               </div>
-
-              <div className="relative mt-3 rounded-xl border border-white/15 bg-white/10 p-4 backdrop-blur-sm">
+              <div className="mt-3 grid gap-3 lg:grid-cols-2">
+              {fundingAccounts.map((account, index) => (
+              <div key={account.provider + ':' + account.account_number} className="relative min-w-0 rounded-xl border border-white/15 bg-white/10 p-4 backdrop-blur-sm">
                 <button
                   type="button"
-                  onClick={copyAccount}
-                  aria-label="Copy account number"
-                  title={copied ? 'Copied' : 'Copy account number'}
+                  onClick={() => copyAccount(account.account_number)}
+                  aria-label={`Copy ${account.provider} account number`}
+                  title={copiedAccount === account.account_number ? 'Copied' : 'Copy account number'}
                   className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md text-blue-50 transition hover:bg-white/15"
                 >
-                  {copied ? <Check size={16} /> : <Copy size={16} />}
+                  {copiedAccount === account.account_number ? <Check size={16} /> : <Copy size={16} />}
                 </button>
                 <dl className="space-y-2.5 pr-8 font-body text-sm">
                   <div className="flex flex-wrap items-baseline gap-x-4">
-                    <dt className="w-28 shrink-0 text-blue-50/90">{providerLabel(wallet.virtual_account_provider)}</dt>
-                    <dd className="font-mono text-lg font-black tracking-wider">{wallet.virtual_account_number}</dd>
+                    <dt className="w-full text-blue-50/90">{providerLabel(account.provider)}{account.provider === 'katpay' && index > 0 ? ' · Secondary' : ''}</dt>
+                    <dd className="font-mono text-lg font-black tracking-wider">{account.account_number}</dd>
                   </div>
                   <div className="flex flex-wrap items-baseline gap-x-4">
-                    <dt className="w-28 shrink-0 text-blue-50/90">Bank</dt>
-                    <dd className="text-base font-black uppercase">{wallet.virtual_account_bank}</dd>
+                    <dt className="text-blue-50/90">Bank</dt>
+                    <dd className="text-base font-black uppercase">{account.bank_name}</dd>
                   </div>
-                  {wallet.virtual_account_name && (
+                  {account.account_name && (
                     <div className="flex flex-wrap items-baseline gap-x-4">
-                      <dt className="w-28 shrink-0 text-blue-50/90">Account Name</dt>
-                      <dd className="min-w-0 break-words text-base font-black">{wallet.virtual_account_name}</dd>
+                      <dt className="text-blue-50/90">Account Name</dt>
+                      <dd className="min-w-0 break-words text-base font-black">{account.account_name}</dd>
                     </div>
                   )}
                 </dl>
               </div>
+              ))}
+              </div>
+              {wallet?.zenithpay_enabled && wallet.virtual_account_funding_paused !== true &&
+                !fundingAccounts.some((account) => account.provider === 'zenithpay') && (
+                <Link to="/verify-account" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-gold-500 px-3 py-2 font-display text-xs font-bold text-ink transition hover:bg-gold-600">
+                  <ShieldCheck size={14} /> Verify BVN for ZenithPay account
+                </Link>
+              )}
             </>
           ) : (
             <div className="rounded-xl border border-white/15 bg-white/10 px-4 py-3">

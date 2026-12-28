@@ -10,7 +10,7 @@ import { clearLockout, isLocked, recordFailure } from '../lib/lockout.js';
 import { requireAuth } from '../middleware/auth.js';
 import { ApiError } from '../middleware/error.js';
 import { verifyLoginPin } from '../services/login-pin.service.js';
-import { tryProvisionInstantVirtualAccount } from '../services/kyc.service.js';
+import { provisionInstantVirtualAccount } from '../services/payment-provider.service.js';
 import { customerLoginChannel } from '../lib/login-activity.js';
 import { sendWelcomeEmail } from '../lib/email.js';
 import { syncResendContact } from '../lib/resend-contacts.js';
@@ -68,7 +68,7 @@ authRoutes.post('/register', async (req, res) => {
   // Best-effort - see tryProvisionInstantVirtualAccount for why this never
   // throws. Re-fetch afterwards so the register response (and the dashboard
   // the app shows immediately after) already includes the account number.
-  await tryProvisionInstantVirtualAccount(user.id);
+  await provisionInstantVirtualAccount(user.id);
   const provisionedUser = await prisma.user.findUniqueOrThrow({ where: { id: user.id } });
 
   const tokens = await issueAuthTokens({ id: provisionedUser.id, email: provisionedUser.email });

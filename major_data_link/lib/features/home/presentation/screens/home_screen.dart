@@ -245,6 +245,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
                             accountNumber:
                                 wallet.virtualAccountNumber ?? '----------',
                             bankName: wallet.virtualAccountBank,
+                            virtualAccounts: wallet.virtualAccounts,
                             isBalanceHidden: balanceHidden,
                             onToggleBalance: () =>
                                 ref

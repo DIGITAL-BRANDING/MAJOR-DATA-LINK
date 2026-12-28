@@ -1,4 +1,5 @@
 import { Router } from 'express';
+import { env } from '../config/env.js';
 import { z } from 'zod';
 import bcrypt from 'bcryptjs';
 import { prisma } from '../lib/prisma.js';
@@ -8,7 +9,7 @@ import { requireAuth } from '../middleware/auth.js';
 import { ApiError } from '../middleware/error.js';
 import { setPin, setPinIfUnset, verifyPin } from '../services/wallet.service.js';
 import { setLoginPin, setLoginPinIfUnset, verifyLoginPin } from '../services/login-pin.service.js';
-import { tryProvisionInstantVirtualAccount } from '../services/kyc.service.js';
+import { provisionInstantVirtualAccount } from '../services/payment-provider.service.js';
 import { issueAuthTokens } from '../lib/auth-token.js';
 import { sendUserAuthResponse } from '../lib/web-auth-session.js';
 import { getFundingSummary } from '../services/profile.service.js';
@@ -37,8 +38,8 @@ userRoutes.use(requireAuth);
 userRoutes.get('/profile', async (req, res) => {
   let user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
 
-  if (!user.virtualAccountNumber) {
-    await tryProvisionInstantVirtualAccount(user.id);
+  if (env.VIRTUAL_ACCOUNT_FUNDING_ENABLED) {
+    await provisionInstantVirtualAccount(user.id);
     user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
   }
 

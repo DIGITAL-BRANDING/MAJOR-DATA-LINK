@@ -34,6 +34,8 @@ type KatpayVirtualAccount = {
   account_number: string;
   account_name: string;
   bank_name: string;
+  status?: string;
+  accounts?: Array<{ account_number: string; account_name: string; bank_name: string; status?: string }>;
 };
 
 type KatpayTransferPayment = {
@@ -86,6 +88,7 @@ export const katpayService = {
     const response = await fetch(`${KATPAY_BASE_URL}/virtual-accounts`, {
       method: 'POST',
       headers: headers(),
+      signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         email: params.email,
         name: params.name,

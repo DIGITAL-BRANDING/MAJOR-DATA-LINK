@@ -3,6 +3,9 @@ import { z } from 'zod';
 import { env } from '../config/env.js';
 import { requireAuth } from '../middleware/auth.js';
 import { getKycStatus, verifyBvnAndActivateWallet } from '../services/kyc.service.js';
+import { provisionAdditionalKatpayAccount } from '../services/user-virtual-account.service.js';
+import { userFundingAccounts } from '../services/user-virtual-account.service.js';
+import { prisma } from '../lib/prisma.js';
 // Bank list comes from whichever gateway PAYMENT_PROVIDER currently points at,
 // not hardcoded to Paystack - see payment-provider.service.ts.
 import { listSupportedBanks } from '../services/payment-provider.service.js';
@@ -13,6 +16,8 @@ kycRoutes.use(requireAuth);
 
 kycRoutes.get('/status', async (req, res) => {
   const status = await getKycStatus(req.user!.id);
+  const user = await prisma.user.findUniqueOrThrow({ where: { id: req.user!.id } });
+  const accounts = await userFundingAccounts(user.id, user);
   res.json({
     status: true,
     data: {
@@ -25,6 +30,8 @@ kycRoutes.get('/status', async (req, res) => {
       // being fixed, without a redeploy.
       virtual_account_number: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? status.virtualAccountNumber : null,
       virtual_account_bank: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? status.virtualAccountBank : null,
+      virtual_accounts: accounts,
+      zenithpay_enabled: Boolean(env.ZENITHPAY_API_KEY) || env.PAYMENT_PROVIDER === 'zenithpay',
       virtual_account_funding_paused: env.VIRTUAL_ACCOUNT_FUNDING_ENABLED ? undefined : true
     }
   });
@@ -51,7 +58,7 @@ kycRoutes.post('/bvn', async (req, res) => {
     })
     .parse(req.body);
 
-  if (env.PAYMENT_PROVIDER !== 'zenithpay' && (!body.bank_code || !body.account_number)) {
+  if (env.PAYMENT_PROVIDER !== 'zenithpay' && !env.ZENITHPAY_API_KEY && (!body.bank_code || !body.account_number)) {
     return res.status(422).json({
       status: false,
       message: 'bank_code and account_number are required',
@@ -65,6 +72,7 @@ kycRoutes.post('/bvn', async (req, res) => {
     bankCode: body.bank_code ?? '',
     accountNumber: body.account_number ?? ''
   });
+  await provisionAdditionalKatpayAccount(req.user!.id);
 
   res.json({
     status: true,
