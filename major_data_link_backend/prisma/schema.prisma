@@ -232,6 +232,10 @@ model User {
   /// Account holder name exactly as the gateway issued it (shown on the
   /// dashboard wallet card). Null for accounts created before this column.
   virtualAccountName   String?
+  katpayProvisionNextAt DateTime?
+  katpayProvisionLeaseUntil DateTime?
+  katpayProvisionLeaseToken String?
+  katpayProvisionAttempts Int @default(0)
   paystackCustomerCode String?
   bvnLast4             String?
   bvnVerifiedAt        DateTime?
@@ -254,6 +258,8 @@ model User {
   assistantAuditEvents  AssistantAuditEvent[]
   deliveries            UserDelivery[]
   virtualAccounts       UserVirtualAccount[]
+
+  @@index([accountStatus, katpayProvisionNextAt])
 }
 
 /// Additional permanent funding accounts. The original User fields remain the

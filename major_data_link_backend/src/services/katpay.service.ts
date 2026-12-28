@@ -85,6 +85,14 @@ export const katpayService = {
     if (!env.KATPAY_MERCHANT_ID) {
       throw new ApiError(500, 'KATPAY_MERCHANT_ID is not configured', 'KATPAY_NOT_CONFIGURED');
     }
+    // KatPay's example uses E.164 Nigerian numbers. Older accounts may have
+    // been registered with the local 080... format.
+    const digits = params.phoneNumber.trim().replace(/[\s()-]/g, '');
+    const phoneNumber = /^0\d{10}$/.test(digits) ? `+234${digits.slice(1)}`
+      : /^234\d{10}$/.test(digits) ? `+${digits}` : digits;
+    if (!/^\+234\d{10}$/.test(phoneNumber)) {
+      throw new ApiError(422, 'A valid Nigerian phone number is required', 'KATPAY_INVALID_PHONE');
+    }
     const response = await fetch(`${KATPAY_BASE_URL}/virtual-accounts`, {
       method: 'POST',
       headers: headers(),
@@ -92,12 +100,19 @@ export const katpayService = {
       body: JSON.stringify({
         email: params.email,
         name: params.name,
-        phoneNumber: params.phoneNumber,
+        phoneNumber,
         bankCode: params.bankCode ?? [env.KATPAY_VIRTUAL_ACCOUNT_BANK_CODE],
         merchantID: env.KATPAY_MERCHANT_ID
       })
     });
-    const data = (await response.json()) as KatpayEnvelope<KatpayVirtualAccount>;
+    if (!response.ok) {
+      // The HTTP status distinguishes credentials, rate limits and validation
+      // failures without logging provider bodies containing customer data.
+      throw new ApiError(502, 'KatPay rejected the virtual account request', `KATPAY_HTTP_${response.status}`);
+    }
+    const data = await response.json().catch(() => {
+      throw new ApiError(502, 'Invalid KatPay response', 'KATPAY_INVALID_RESPONSE');
+    }) as KatpayEnvelope<KatpayVirtualAccount>;
     return unwrap(response, data, 'KATPAY_VA_FAILED', 'Failed to create virtual account');
   },
 

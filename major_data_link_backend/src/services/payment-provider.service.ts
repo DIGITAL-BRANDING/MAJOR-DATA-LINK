@@ -1,6 +1,5 @@
 import { nanoid } from 'nanoid';
 import { env } from '../config/env.js';
-import { prisma } from '../lib/prisma.js';
 import { katpayService } from './katpay.service.js';
 import { paystackService } from './paystack.service.js';
 import { tryProvisionInstantVirtualAccount as provisionPaystackVirtualAccount } from './kyc.service.js';
@@ -16,40 +15,6 @@ import { provisionAdditionalKatpayAccount } from './user-virtual-account.service
  * can remain provider agnostic.
  */
 
-async function provisionKatpayVirtualAccount(userId: string) {
-  if (!env.KATPAY_INSTANT_VA_ENABLED || !env.KATPAY_SECRET_KEY || !env.KATPAY_PUBLIC_KEY || !env.KATPAY_MERCHANT_ID) {
-    return;
-  }
-
-  try {
-    const user = await prisma.user.findUniqueOrThrow({ where: { id: userId } });
-    if (user.virtualAccountNumber) return; // already has one - nothing to do
-
-    const account = await katpayService.createVirtualAccount({
-      email: user.email,
-      name: user.fullName,
-      phoneNumber: user.phone
-    });
-
-    await prisma.user.update({
-      where: { id: userId },
-      data: {
-        virtualAccountNumber: account.account_number,
-        virtualAccountBank: account.bank_name,
-        virtualAccountName: account.account_name,
-        virtualAccountProvider: 'katpay'
-      }
-    });
-  } catch (error) {
-    // Non-fatal by design, same as the Paystack instant-DVA path this mirrors -
-    // must never throw and must never block signup/login.
-    console.warn(
-      `[payment-provider] KatPay instant virtual account provisioning skipped for user ${userId}:`,
-      error instanceof Error ? error.message : error
-    );
-  }
-}
-
 /**
  * Best-effort instant funding-account provisioning at signup/login. Delegates to
  * whichever gateway PAYMENT_PROVIDER points at. Safe to call repeatedly - both
@@ -62,8 +27,7 @@ export async function provisionInstantVirtualAccount(userId: string) {
     await provisionAdditionalKatpayAccount(userId);
     return;
   }
-  if (env.PAYMENT_PROVIDER === 'katpay') await provisionKatpayVirtualAccount(userId);
-  else await provisionPaystackVirtualAccount(userId);
+  if (env.PAYMENT_PROVIDER !== 'katpay') await provisionPaystackVirtualAccount(userId);
   await provisionAdditionalKatpayAccount(userId);
 }
 

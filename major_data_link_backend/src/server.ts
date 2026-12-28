@@ -49,6 +49,7 @@ async function startServer() {
     const { startManualProviderAutoDispatchWorker } = await import('./services/manual-provider-auto-dispatch.service.js');
     const { startVtpassReconciliationWorker } = await import('./services/vtpass-reconciliation.service.js');
     const { startVerificationSlipRetentionWorker } = await import('./services/verification-slip-retention.service.js');
+    const { startKatpayProvisioningWorker } = await import('./services/katpay-provisioning-worker.js');
     const { reconcilePendingPartnerVerificationTickets, reconcileStalePartnerVerificationLookups } = await import('./services/partner-verification.service.js');
     const { reconcileStaleVerificationLookups, reconcilePendingManualCustomerTickets } = await import('./services/verification.service.js');
     const stopPartnerWebhookWorker = startPartnerWebhookWorker();
@@ -56,6 +57,7 @@ async function startServer() {
     const stopManualProviderAutoDispatchWorker = startManualProviderAutoDispatchWorker();
     const stopVtpassReconciliationWorker = startVtpassReconciliationWorker();
     const stopVerificationSlipRetentionWorker = startVerificationSlipRetentionWorker();
+    const stopKatpayProvisioningWorker = startKatpayProvisioningWorker();
     let partnerTicketReconciliationRunning = false;
     const reconcilePartnerTickets = () => {
       if (partnerTicketReconciliationRunning) return;
@@ -143,7 +145,10 @@ async function startServer() {
           stopManualProviderAutoDispatchWorker();
           stopVtpassReconciliationWorker();
           stopVerificationSlipRetentionWorker();
+          stopKatpayProvisioningWorker();
           clearInterval(partnerTicketTimer);
+          clearInterval(manualCustomerTicketTimer);
+          clearInterval(staleVerificationCleanupTimer);
           await prisma.$disconnect();
           console.log('[server] Server closed, database disconnected');
           process.exit(0);
