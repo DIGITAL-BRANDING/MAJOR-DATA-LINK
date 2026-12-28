@@ -276,31 +276,31 @@ export default function DashboardPage() {
                 </div>
                 <span className="font-body text-xs text-blue-100/75">Choose an account to fund your wallet</span>
               </div>
-              <div className="mt-3 grid gap-3 lg:grid-cols-2">
+              <div className="mt-2 flex gap-2 overflow-x-auto pb-1" role="region" aria-label="Virtual account options" tabIndex={0}>
               {fundingAccounts.map((account, index) => (
-              <div key={account.provider + ':' + account.account_number} className="relative min-w-0 rounded-xl border border-white/15 bg-white/10 p-4 backdrop-blur-sm">
+              <div key={account.provider + ':' + account.account_number} className="relative min-w-[160px] flex-1 rounded-lg border border-white/15 bg-white/10 px-3 py-2.5">
                 <button
                   type="button"
                   onClick={() => copyAccount(account.account_number)}
                   aria-label={`Copy ${account.provider} account number`}
                   title={copiedAccount === account.account_number ? 'Copied' : 'Copy account number'}
-                  className="absolute right-3 top-3 flex h-8 w-8 items-center justify-center rounded-md text-blue-50 transition hover:bg-white/15"
+                  className="absolute right-1.5 top-1.5 flex h-8 w-8 items-center justify-center rounded-md text-blue-50 transition hover:bg-white/15 focus-visible:outline focus-visible:outline-2 focus-visible:outline-white"
                 >
                   {copiedAccount === account.account_number ? <Check size={16} /> : <Copy size={16} />}
                 </button>
-                <dl className="space-y-2.5 pr-8 font-body text-sm">
-                  <div className="flex flex-wrap items-baseline gap-x-4">
-                    <dt className="w-full text-blue-50/90">{providerLabel(account.provider)}{account.provider === 'katpay' && index > 0 ? ' · Secondary' : ''}</dt>
-                    <dd className="font-mono text-lg font-black tracking-wider">{account.account_number}</dd>
+                <dl className="space-y-1 font-body text-xs">
+                  <div className="min-w-0">
+                    <dt className="pr-7 text-blue-50/85">{providerLabel(account.provider)}{account.provider === 'katpay' && index > 0 ? ' · Secondary' : ''}</dt>
+                    <dd className="font-mono text-base font-bold tracking-wide">{account.account_number}</dd>
                   </div>
-                  <div className="flex flex-wrap items-baseline gap-x-4">
-                    <dt className="text-blue-50/90">Bank</dt>
-                    <dd className="text-base font-black uppercase">{account.bank_name}</dd>
+                  <div className="flex flex-wrap items-baseline gap-x-1.5">
+                    <dt className="text-blue-50/75">Bank</dt>
+                    <dd className="font-semibold uppercase">{account.bank_name}</dd>
                   </div>
                   {account.account_name && (
-                    <div className="flex flex-wrap items-baseline gap-x-4">
-                      <dt className="text-blue-50/90">Account Name</dt>
-                      <dd className="min-w-0 break-words text-base font-black">{account.account_name}</dd>
+                    <div className="min-w-0">
+                      <dt className="sr-only">Account name</dt>
+                      <dd title={account.account_name} className="truncate text-[11px] leading-tight text-blue-50/85">{account.account_name}</dd>
                     </div>
                   )}
                 </dl>
