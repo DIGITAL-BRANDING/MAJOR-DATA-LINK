@@ -17,6 +17,7 @@ import { registerProviderReconciliationRoutes } from './provider-reconciliation.
 import { registerUserWalletRoutes } from './user-wallet.js';
 import { registerWalletDriftRoutes } from './wallet-drift.js';
 import { registerPartnerLookupRoutes } from './partner-lookup.js';
+import { registerPartnerSubscriptionRoutes } from './partner-subscriptions.js';
 import { registerCustomerActivityRoutes } from './customer-activity.js';
 import { registerLoginActivityRoutes } from './login-activity.js';
 import { registerNinModificationRoutes } from './nin-modification.js';
@@ -241,6 +242,7 @@ export async function buildAdminRouter() {
   registerUserWalletRoutes(router);
   registerWalletDriftRoutes(router);
   registerPartnerLookupRoutes(router);
+  registerPartnerSubscriptionRoutes(router);
   registerCustomerActivityRoutes(router);
   registerLoginActivityRoutes(router);
   registerNinModificationRoutes(router);

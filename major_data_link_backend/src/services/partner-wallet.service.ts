@@ -395,7 +395,7 @@ export async function getPartnerActivitySummary(partnerId: string) {
 
   // Funding, manual adjustments and the refund ledger record are wallet
   // movements, not API calls. A reversed purchase remains one failed call.
-  const apiCallWhere = { partnerId, type: { notIn: [TransactionType.WALLET_FUNDING, TransactionType.REFUND, TransactionType.MANUAL_ADJUSTMENT] } };
+  const apiCallWhere = { partnerId, type: { notIn: [TransactionType.WALLET_FUNDING, TransactionType.REFUND, TransactionType.MANUAL_ADJUSTMENT, TransactionType.PARTNER_SUBSCRIPTION] } };
   const [todayCalls, totalCalls, successAgg, successfulCalls, failedCalls] = await Promise.all([
     prisma.partnerTransaction.count({ where: { ...apiCallWhere, createdAt: { gte: startOfToday } } }),
     prisma.partnerTransaction.count({ where: apiCallWhere }),

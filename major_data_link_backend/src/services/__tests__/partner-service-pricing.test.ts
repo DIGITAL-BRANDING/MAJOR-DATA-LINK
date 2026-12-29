@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 const { prismaMock } = vi.hoisted(() => ({
   prismaMock: {
+    partner: { findUnique: vi.fn() },
     partnerServiceAccess: { findUnique: vi.fn(), findMany: vi.fn(), upsert: vi.fn() },
     partnerServicePrice: { findUnique: vi.fn(), findMany: vi.fn(), deleteMany: vi.fn(), upsert: vi.fn() }
   }
@@ -14,6 +15,7 @@ import { resolvePartnerServicePrice, setPartnerServiceAccess } from '../partner-
 describe('partner service access', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.partner.findUnique.mockResolvedValue({ subscriptionPlan: null });
     prismaMock.partnerServiceAccess.findUnique.mockResolvedValue(null);
     prismaMock.partnerServicePrice.findUnique.mockResolvedValue(null);
   });

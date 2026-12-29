@@ -6,6 +6,7 @@ import { koboToNaira } from '../lib/money.js';
 import { ApiError } from '../middleware/error.js';
 import { getPartnerActivitySummary, manualPartnerWalletAdjustment } from '../services/partner-wallet.service.js';
 import { reconcilePartnerPendingFundingByAdmin } from '../services/partner-funding.service.js';
+import { assignPartnerSubscription, listPartnerSubscriptionPlans } from '../services/partner-subscription.service.js';
 
 declare module 'express-session' {
   interface SessionData {
@@ -63,16 +64,18 @@ export function registerPartnerLookupRoutes(router: Router) {
     let serviceCounts: Awaited<ReturnType<typeof getPartnerServiceCounts>> | null = null;
     let apiKeyCounts: { active: number; revoked: number } | null = null;
     let recentTransactions: Awaited<ReturnType<typeof recentTransactionsFor>> = [];
+    let subscriptionPlans: Awaited<ReturnType<typeof listPartnerSubscriptionPlans>> = [];
     let notFound = false;
 
     if (q) {
       partner = await findPartner(q);
       if (partner) {
-        [summary, apiKeyCounts, recentTransactions, serviceCounts] = await Promise.all([
+        [summary, apiKeyCounts, recentTransactions, serviceCounts, subscriptionPlans] = await Promise.all([
           getPartnerActivitySummary(partner.id),
           apiKeyCountsFor(partner.id),
           recentTransactionsFor(partner.id),
-          getPartnerServiceCounts(partner.id)
+          getPartnerServiceCounts(partner.id),
+          listPartnerSubscriptionPlans()
         ]);
       } else {
         notFound = true;
@@ -80,8 +83,33 @@ export function registerPartnerLookupRoutes(router: Router) {
     }
 
     res.type('html').send(
-      renderPage({ admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, notFound, flash: flashFromQuery(req.query) })
+      renderPage({ admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, subscriptionPlans, notFound, flash: flashFromQuery(req.query) })
     );
+  });
+
+  router.post('/partner-lookup/subscription', async (req, res) => {
+    const admin = requireFinanceOrSuper(req);
+    if (!admin) return res.redirect('/admin/login');
+    const q = field(req, 'q');
+    const partnerId = field(req, 'partner_id');
+    const planId = field(req, 'subscription_plan_id') || null;
+    const backTo = (message: string, type: 'success' | 'error') => `/admin/partner-lookup?q=${encodeURIComponent(q)}&flash=${encodeURIComponent(`${type}:${message}`)}`;
+    if (!partnerId) return res.redirect(backTo('Select a partner before updating subscription access.', 'error'));
+    try {
+      const result = await assignPartnerSubscription({ partnerId, planId, adminId: admin.id });
+      await logAdminAction({ adminId: admin.id, action: planId ? 'PARTNER_SUBSCRIPTION_ASSIGNED' : 'PARTNER_SUBSCRIPTION_REMOVED',
+        targetType: 'Partner', targetId: partnerId, metadata: { planId, changed: result.changed, chargedKobo: result.amountKobo.toString() } });
+      const message = !result.changed
+        ? 'This partner already has the selected subscription type.'
+        : planId
+          ? `${result.planName} assigned to ${result.partnerName}. One-time fee ₦${koboToNaira(result.amountKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })} was charged from the partner wallet.`
+          : `Subscription access removed from ${result.partnerName}. No wallet refund was made.`;
+      return res.redirect(backTo(message, 'success'));
+    } catch (error) {
+      const message = error instanceof ApiError ? error.message : 'Could not update this partner subscription.';
+      console.error('[partner-lookup] subscription assignment failed:', error);
+      return res.redirect(backTo(message, 'error'));
+    }
   });
 
   router.post('/partner-lookup/api-access', async (req, res) => {
@@ -271,6 +299,9 @@ async function findPartner(q: string) {
       webhookUrl: true,
       enterpriseOfferCode: true,
       apiAccessManualOverride: true,
+      subscriptionPlanId: true,
+      subscriptionActivatedAt: true,
+      subscriptionPlan: { select: { id: true, code: true, name: true, priceKobo: true, isActive: true } },
       lastPortalLoginAt: true,
       createdAt: true
     }
@@ -306,6 +337,13 @@ export async function partnerLookupPayload(q: string) {
       webhook_url: partner.webhookUrl,
       enterprise_offer_code: partner.enterpriseOfferCode,
       api_access_manual_override: partner.apiAccessManualOverride,
+      subscription: partner.subscriptionPlan ? {
+        id: partner.subscriptionPlan.id,
+        code: partner.subscriptionPlan.code,
+        name: partner.subscriptionPlan.name,
+        activated_at: partner.subscriptionActivatedAt?.toISOString() ?? null,
+        active: partner.subscriptionPlan.isActive
+      } : null,
       last_portal_login_at: partner.lastPortalLoginAt?.toISOString() ?? null,
       created_at: partner.createdAt.toISOString()
     },
@@ -421,10 +459,11 @@ function renderPage(params: {
   serviceCounts: Awaited<ReturnType<typeof getPartnerServiceCounts>> | null;
   apiKeyCounts: { active: number; revoked: number } | null;
   recentTransactions: Awaited<ReturnType<typeof recentTransactionsFor>>;
+  subscriptionPlans: Awaited<ReturnType<typeof listPartnerSubscriptionPlans>>;
   notFound: boolean;
   flash: { type: 'success' | 'error'; message: string } | null;
 }) {
-  const { admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, notFound, flash } = params;
+  const { admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, subscriptionPlans, notFound, flash } = params;
 
   const flashHtml = flash
     ? `<div class="banner ${flash.type === 'success' ? 'banner-success' : ''}">${escape(flash.message)}</div>`
@@ -468,6 +507,21 @@ function renderPage(params: {
     </div>`
     : '';
 
+  const subscriptionHtml = partner && canFinance(admin)
+    ? `<div class="card">
+      <h2>Partner subscription</h2>
+      <p class="hint">${partner.subscriptionPlan ? `Current type <b>${escape(partner.subscriptionPlan.name)}</b> (${escape(partner.subscriptionPlan.code)})${partner.subscriptionActivatedAt ? ` · assigned ${partner.subscriptionActivatedAt.toLocaleDateString('en-NG')}` : ''}` : 'No subscription type assigned.'} Each type is charged once from this partner wallet when assigned. There are no monthly or annual renewal charges.</p>
+      <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assigning a different type charges its one-time fee from the partner wallet. Continue?' : 'Removing this type stops its discounts. The earlier one-time charge is not refunded. Continue?')">
+        <input type="hidden" name="partner_id" value="${escape(partner.id)}"><input type="hidden" name="q" value="${escape(q)}">
+        <select name="subscription_plan_id" aria-label="Partner subscription type">
+          <option value="">No subscription</option>
+          ${subscriptionPlans.map((plan) => `<option value="${escape(plan.id)}" ${partner.subscriptionPlanId === plan.id ? 'selected' : ''} ${!plan.isActive && partner.subscriptionPlanId !== plan.id ? 'disabled' : ''}>${escape(plan.name)} · ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })}${plan.isActive ? '' : ' · inactive'}</option>`).join('')}
+        </select><button type="submit">Save partner subscription</button>
+        <a class="link" href="/admin/partner-subscriptions">Manage types and discounts &rarr;</a>
+      </form>
+    </div>`
+    : '';
+
   const resultHtml = notFound
     ? `<div class="banner">No partner found matching "${escape(q)}". Try their business name, email, phone number, virtual account number, or partner id.</div>`
     : partner && summary && serviceCounts && apiKeyCounts
@@ -477,6 +531,7 @@ function renderPage(params: {
       <p class="hint">${escape(partner.email)} &middot; ${escape(partner.phone ?? 'no phone on file')} &middot; joined ${partner.createdAt.toLocaleDateString('en-NG')}${partner.lastPortalLoginAt ? ` &middot; last portal login ${partner.lastPortalLoginAt.toLocaleString('en-NG')}` : ' &middot; has never logged into the portal'}</p>
       <p class="hint">Private enterprise offer code: <code>${escape(partner.enterpriseOfferCode ?? 'not issued yet')}</code></p>
       <p class="hint">API funding gate: <span class="status" style="color:${partner.apiAccessManualOverride ? '#1E7B34' : '#9C7A17'}">${partner.apiAccessManualOverride ? 'Admin override active — full API tier' : 'Standard funding thresholds apply'}</span></p>
+      <p class="hint">Subscription: <span class="status">${partner.subscriptionPlan ? escape(partner.subscriptionPlan.name) : 'Not assigned'}</span></p>
       ${partner.virtualAccountNumber ? `<p class="hint">Virtual account: ${escape(partner.virtualAccountNumber)} (${escape(partner.virtualAccountBank ?? '')}, via ${escape(partner.virtualAccountProvider ?? 'paystack')})</p>` : '<p class="hint">No virtual account provisioned yet.</p>'}
       <p class="hint">API keys: ${apiKeyCounts.active} active, ${apiKeyCounts.revoked} revoked. ${partner.webhookUrl ? `Webhook configured: ${escape(partner.webhookUrl)}` : 'No webhook URL configured.'}</p>
       <a class="link" href="/admin/resources/Partner/records/${encodeURIComponent(partner.id)}/show">Open full Partner record (approve, suspend, generate/reset keys) &rarr;</a><br>
@@ -596,6 +651,8 @@ function renderPage(params: {
   ${apiAccessOverrideHtml}
 
   ${resultHtml}
+
+  ${subscriptionHtml}
 
   <p class="current">Signed in as ${escape(admin.fullName)} (${escape(admin.role)})</p>
 </div>

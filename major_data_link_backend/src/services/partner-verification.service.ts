@@ -107,11 +107,13 @@ function slipProviderCost(provider: VerificationProvider, configuredCost: bigint
   return provider === 'monnify' ? nairaToKobo(env.MONNIFY_NIN_VERIFICATION_COST_NAIRA) : configuredCost ?? undefined;
 }
 
-async function leavePartnerSlipForReconciliation(transactionId: string, provider: VerificationProvider, message: string, providerRef?: string) {
+async function leavePartnerSlipForReconciliation(transactionId: string, provider: VerificationProvider, message: string, providerRef?: string, confirmedSuccess = false) {
   const transaction = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transactionId } });
   if (transaction.status !== TransactionStatus.PENDING) return;
   const claim = await prisma.partnerTransaction.updateMany({ where: { id: transactionId, status: TransactionStatus.PENDING }, data: { provider, metadata: {
-    ...((transaction.metadata as Record<string, unknown> | null) ?? {}), slip_processing: 'unknown', provider_outcome: 'unknown'
+    ...((transaction.metadata as Record<string, unknown> | null) ?? {}), slip_processing: 'unknown',
+    provider_outcome: confirmedSuccess ? 'success_missing_document' : 'unknown',
+    ...(providerRef ? { provider_reference: providerRef } : {})
   } as Prisma.InputJsonValue } });
   if (!claim.count) return;
   await flagPartnerPendingReconciliation({ transactionId, provider, providerRef, providerMessage: message,
@@ -557,7 +559,7 @@ export async function purchasePartnerSlip(params: {
     if (provider.pending) {
       const message = verificationFailureReason(failureMessages);
       if (provider.stopFallback) {
-        await leavePartnerSlipForReconciliation(debit.transaction.id, actualProvider, provider.message, provider.providerRef);
+        await leavePartnerSlipForReconciliation(debit.transaction.id, actualProvider, provider.message, provider.providerRef, true);
         return { status: 'pending', processing: false, message: 'The provider confirmed verification, but the slip needs review. Please do not submit it again.',
           reference: debit.transaction.reference, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
       }
@@ -616,9 +618,13 @@ async function settlePartnerSlip(input: {
       if (provider.pending) {
         const latest = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: debit.transaction.id } });
         await prisma.partnerTransaction.update({ where: { id: latest.id }, data: { metadata: {
-          ...((latest.metadata as Record<string, unknown> | null) ?? {}), slip_processing: 'unknown', provider_outcome: 'unknown'
+          ...((latest.metadata as Record<string, unknown> | null) ?? {}),
+          slip_processing: 'unknown',
+          provider_outcome: provider.stopFallback ? 'success_missing_document' : 'unknown',
+          ...(provider.stopFallback ? { provider_message: provider.message } : {})
         } as Prisma.InputJsonValue } });
-        await flagPartnerPendingReconciliation({ transactionId: latest.id, provider: actualProvider, providerRef: provider.providerRef ?? undefined, providerMessage: provider.message });
+        await flagPartnerPendingReconciliation({ transactionId: latest.id, provider: actualProvider, providerRef: provider.providerRef ?? undefined, providerMessage: provider.message,
+          ...(provider.stopFallback ? { userMessage: 'The provider confirmed verification, but the slip needs review. Please do not submit it again.' } : {}) });
         return;
       }
       const message = verificationFailureReason(failureMessages);

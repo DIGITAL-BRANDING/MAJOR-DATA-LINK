@@ -577,7 +577,10 @@ partnerPortalRoutes.post('/webhook/deliveries/:eventId/retry', requirePartnerSes
 // integrate against programmatically.
 
 partnerPortalRoutes.get('/summary', requirePartnerSession, async (req, res) => {
-  const summary = await getPartnerActivitySummary(req.partner!.id);
+  const [summary, partner] = await Promise.all([
+    getPartnerActivitySummary(req.partner!.id),
+    prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, include: { subscriptionPlan: { select: { code: true, name: true, isActive: true } } } })
+  ]);
   res.json({
     status: true,
     data: {
@@ -585,7 +588,14 @@ partnerPortalRoutes.get('/summary', requirePartnerSession, async (req, res) => {
       total_calls: summary.totalCalls,
       total_spend: summary.totalSpend,
       successful_calls: summary.successfulCalls,
-      failed_calls: summary.failedCalls
+      failed_calls: summary.failedCalls,
+      subscription: partner.subscriptionPlan ? {
+        code: partner.subscriptionPlan.code,
+        name: partner.subscriptionPlan.name,
+        active: partner.subscriptionPlan.isActive,
+        assigned_at: partner.subscriptionActivatedAt?.toISOString() ?? null,
+        renews: false
+      } : null
     }
   });
 });

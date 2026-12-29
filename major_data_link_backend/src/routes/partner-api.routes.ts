@@ -207,11 +207,11 @@ partnerApiRoutes.get('/dashboard', async (req, res) => {
   const today = new Date(now); today.setHours(0, 0, 0, 0);
   const thirtyDaysAgo = new Date(now); thirtyDaysAgo.setDate(now.getDate() - 29); thirtyDaysAgo.setHours(0, 0, 0, 0);
   const [partner, all, recent, verificationPrices] = await Promise.all([
-    prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } }),
+    prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, include: { subscriptionPlan: { select: { id: true, code: true, name: true, isActive: true } } } }),
     prisma.partnerTransaction.findMany({
       // A refund is the accounting counterpart of an already-counted failed
       // call; funding and manual adjustments are wallet movements, not calls.
-      where: { partnerId: req.partner!.id, createdAt: { gte: thirtyDaysAgo }, type: { notIn: [TransactionType.WALLET_FUNDING, TransactionType.REFUND, TransactionType.MANUAL_ADJUSTMENT] } },
+      where: { partnerId: req.partner!.id, createdAt: { gte: thirtyDaysAgo }, type: { notIn: [TransactionType.WALLET_FUNDING, TransactionType.REFUND, TransactionType.MANUAL_ADJUSTMENT, TransactionType.PARTNER_SUBSCRIPTION] } },
       select: { status: true, amountKobo: true, createdAt: true }
     }),
     prisma.partnerTransaction.findMany({
@@ -236,7 +236,12 @@ partnerApiRoutes.get('/dashboard', async (req, res) => {
       failed: dayTransactions.filter((tx) => tx.status === TransactionStatus.FAILED || tx.status === TransactionStatus.REVERSED).length };
   });
   res.json({ status: true, data: {
-    partner: { business_name: partner.businessName, email: partner.email, phone: partner.phone, enterprise_offer_code: await ensurePartnerEnterpriseOfferCode(partner.id) },
+    partner: {
+      business_name: partner.businessName, email: partner.email, phone: partner.phone,
+      enterprise_offer_code: await ensurePartnerEnterpriseOfferCode(partner.id),
+      subscription: partner.subscriptionPlan ? { id: partner.subscriptionPlan.id, code: partner.subscriptionPlan.code,
+        name: partner.subscriptionPlan.name, active: partner.subscriptionPlan.isActive } : null
+    },
     wallet: partnerFundingResponse(partner),
     summary: { today_calls: todayCalls, total_calls: calls, total_spend: koboToNaira(totalSpendKobo), successful_calls: successful, failed_calls: failed },
     chart: byDay, recent_transactions: recent.map(partnerTransactionResponse),
