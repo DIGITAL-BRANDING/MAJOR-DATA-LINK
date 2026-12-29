@@ -40,6 +40,46 @@ function str(value: unknown): string | undefined {
   return trimmed.length > 0 && trimmed !== '****' ? trimmed : undefined;
 }
 
+// BVN responses may encode identifiers and phone numbers as JSON numbers.
+// Only accept safe integers so a rounded value can never enter a slip.
+function bvnString(source: Record<string, unknown>, ...keys: string[]): string | undefined {
+  for (const key of keys) {
+    const entry = Object.entries(source).find(([candidate]) => normalizedKey(candidate) === normalizedKey(key));
+    if (!entry) continue;
+    const value = entry[1];
+    const text = str(value) ?? (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? String(value) : undefined);
+    if (text) return text;
+  }
+  return undefined;
+}
+
+/** Select identity data from the documented data object or a wrapped result.
+ * Ignore metadata and empty keys when ranking candidates. */
+function bvnIdentity(value: unknown, depth = 0): Record<string, unknown> {
+  if (depth > 6) return {};
+  if (Array.isArray(value)) {
+    const candidates = value.map((item) => bvnIdentity(item, depth + 1));
+    return candidates.sort((a, b) => bvnIdentityScore(b) - bvnIdentityScore(a))[0] ?? {};
+  }
+  const record = asRecord(value);
+  if (!record) return {};
+  let best = record;
+  for (const [key, child] of Object.entries(record)) {
+    if (!['data', 'response', 'result', 'results', 'userdata', 'bvn', 'bvndata', 'details', 'customer', 'identity'].includes(normalizedKey(key))) continue;
+    const candidate = bvnIdentity(child, depth + 1);
+    if (bvnIdentityScore(candidate) > bvnIdentityScore(best)) best = candidate;
+  }
+  return best;
+}
+
+function bvnIdentityScore(record: Record<string, unknown>): number {
+  return [
+    ['firstName', 'firstname'], ['lastName', 'surname'], ['fullName', 'customerName', 'name'],
+    ['middleName'], ['bvn', 'idNumber'], ['birthday', 'dateOfBirth', 'dob'],
+    ['gender', 'sex'], ['phoneNumber', 'phone'], ['nameOnCard'], ['photo', 'image']
+  ].reduce((score, aliases) => score + (bvnString(record, ...aliases) ? 1 : 0), 0);
+}
+
 function normalizedKey(value: string): string {
   return value.toLowerCase().replace(/[^a-z0-9]/g, '');
 }
@@ -262,63 +302,71 @@ export const franceverifiedSlipAdapter = {
   },
 
   async bvnSlip(bvn: string, tier?: IdentitySlipTier): Promise<TechhubSlipResult> {
-    const result = await verifyBvn(bvn);
-    if (!result.ok || !result.data) {
-      return { ok: false, message: result.message, raw: result.raw };
+    return prepareFranceVerifiedBvn(await verifyBvn(bvn), { bvn, tier });
+  },
+
+  async bvnSlipByPhone(phone: string): Promise<TechhubSlipResult> {
+    return prepareFranceVerifiedBvn(await verifyBvnByPhone(phone), { phone });
+  }
+};
+
+/** A successful BVN response contains JSON identity fields, not necessarily a
+ * PDF. Build the slip locally from that same paid response. Never re-query to
+ * recover a document or deliver a mismatched identity. */
+export async function prepareFranceVerifiedBvn(
+  result: Awaited<ReturnType<typeof verifyBvn>>,
+  params: { bvn?: string; phone?: string; tier?: IdentitySlipTier }
+): Promise<TechhubSlipResult> {
+    if (!result.ok) return { ok: false, message: result.message, raw: result.raw };
+    const d = bvnIdentity(result.raw ?? result.data);
+    const returnedBvn = bvnString(d, 'bvn', 'idNumber');
+    const needsReview = (message: string): TechhubSlipResult => ({
+      ok: false, pending: true, stopFallback: true, message, raw: null
+    });
+    if (params.bvn && returnedBvn && returnedBvn !== params.bvn) {
+      return needsReview('The provider confirmed verification but the returned identifier needs review.');
     }
-    const d = identityPayload(result.data);
-    const returnedName = firstString(d, 'fullName', 'customerName', 'name');
+    const returnedName = bvnString(d, 'fullName', 'customerName', 'name');
     const nameParts = returnedName?.split(/\s+/).filter(Boolean) ?? [];
-    const firstName = firstString(d, 'firstName', 'firstname') ?? nameParts[0];
-    const lastName = firstString(d, 'lastName', 'surname', 'lastname') ?? (nameParts.length > 1 ? nameParts[nameParts.length - 1] : undefined);
-    const middleName = firstString(d, 'middleName', 'middlename') ?? (nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : undefined);
+    const firstName = bvnString(d, 'firstName') ?? nameParts[0];
+    const lastName = bvnString(d, 'lastName', 'surname') ?? (nameParts.length > 1 ? nameParts[nameParts.length - 1] : undefined);
+    const middleName = bvnString(d, 'middleName') ?? (nameParts.length > 2 ? nameParts.slice(1, -1).join(' ') : undefined);
     const fields = fieldsFromRaw(d, [
         { label: 'First Name', value: firstName },
         { label: 'Middle Name', value: middleName },
         { label: 'Surname', value: lastName },
-        { label: 'BVN', value: firstString(d, 'bvn', 'idNumber') ?? bvn },
-        { label: 'Gender', value: titleCaseGender(firstString(d, 'gender', 'sex')) },
-        { label: 'Date of Birth', value: firstString(d, 'birthday', 'dateOfBirth', 'dob') },
-        { label: 'Phone', value: firstString(d, 'phoneNumber', 'phone', 'mobile') },
-        { label: 'Name on Card', value: firstString(d, 'nameOnCard') ?? returnedName }
+        { label: 'BVN', value: returnedBvn ?? params.bvn },
+        { label: 'Gender', value: titleCaseGender(bvnString(d, 'gender', 'sex')) },
+        { label: 'Date of Birth', value: bvnString(d, 'birthday', 'dateOfBirth', 'dob', 'birthDate') },
+        { label: 'Phone', value: bvnString(d, 'phoneNumber', 'phone', 'mobile') },
+        { label: 'Alternate Phone', value: bvnString(d, 'phoneNumber2') },
+        { label: 'Name on Card', value: bvnString(d, 'nameOnCard') ?? returnedName }
       ]);
-    const slip = providerSlip(d, fields, embeddedPhoto(d));
-    const native = findVerificationSlipArtifact(result.raw);
-    if (native.pdfBase64 || native.pdfUrl) return { ok: true, message: result.message, ...slip, ...native, raw: result.raw };
     const photo = embeddedPhoto(d);
-    const photoMatch = photo?.match(/^(?:data:image\/(png|jpe?g);base64,)?([A-Za-z0-9+/=]+)$/i);
+    const slip = providerSlip(d, fields, photo);
+    const native = findVerificationSlipArtifact(result.raw);
+    const nativePdf = native.pdfBase64?.replace(/^data:application\/pdf;base64,/i, '').replace(/\s/g, '');
+    if (nativePdf && Buffer.from(nativePdf, 'base64').subarray(0, 5).toString() === '%PDF-') {
+      return { ok: true, message: result.message, userData: slip.userData, pdfBase64: nativePdf, raw: result.raw };
+    }
+    if (native.pdfUrl && /^https:\/\//i.test(native.pdfUrl)) {
+      return { ok: true, message: result.message, userData: slip.userData, pdfUrl: native.pdfUrl, raw: result.raw };
+    }
+    if (!firstName && !lastName && !bvnString(d, 'nameOnCard')) {
+      return needsReview('The provider confirmed verification but did not return identity details for the slip.');
+    }
+    const photoMatch = photo?.replace(/\s/g, '').match(/^(?:data:image\/(png|jpe?g);base64,)?([A-Za-z0-9+/=]+)$/i);
+    const render = (includePhoto: boolean) => renderIdentitySlipPdf({
+      title: 'BVN Slip', subtitle: 'BVN identity verification',
+      reference: `BVN-${nanoid(10).toUpperCase()}`, fields, issuedAt: new Date(), tier: params.tier,
+      photo: includePhoto && photoMatch ? { base64: photoMatch[2], format: photoMatch[1]?.toLowerCase() === 'png' ? 'png' : 'jpeg' } : undefined
+    });
     try {
-      const pdfBase64 = await renderIdentitySlipPdf({
-        title: 'BVN Slip', subtitle: 'BVN identity verification',
-        reference: `BVN-${nanoid(10).toUpperCase()}`, fields, issuedAt: new Date(), tier,
-        photo: photoMatch ? { base64: photoMatch[2], format: photoMatch[1]?.toLowerCase() === 'png' ? 'png' : 'jpeg' } : undefined
-      });
+      let pdfBase64: string;
+      try { pdfBase64 = await render(true); }
+      catch { pdfBase64 = await render(false); }
       return { ok: true, message: result.message, userData: slip.userData, pdfBase64, raw: result.raw };
-    } catch (error) {
-      // PDF rendering is a delivery problem, not a failed provider lookup.
-      // Preserve the confirmed result so callers cannot refund a successful BVN.
-      console.warn('[franceverified] BVN slip rendering failed after confirmed lookup', error instanceof Error ? error.message : 'unknown rendering error');
-      return { ok: true, message: result.message, userData: slip.userData, raw: result.raw };
+    } catch {
+      return needsReview('Verification succeeded but the slip could not be prepared. Please contact support with your reference.');
     }
-  },
-
-  /** FranceVerified's /bvn/verify/phone doc doesn't publish a full sample body - field names are best-effort from their "Returned Information" list; confirm against a live response and adjust if any come back empty. */
-  async bvnSlipByPhone(phone: string): Promise<TechhubSlipResult> {
-    const result = await verifyBvnByPhone(phone);
-    if (!result.ok || !result.data) {
-      return { ok: false, message: result.message, raw: result.raw };
-    }
-    const d = result.data as Record<string, unknown>;
-    const fields = fieldsFromRaw(d, [
-        { label: 'First Name', value: str(d.firstName) },
-        { label: 'Middle Name', value: str(d.middleName) },
-        { label: 'Surname', value: str(d.lastName) },
-        { label: 'BVN', value: str(d.bvn) },
-        { label: 'Date of Birth', value: str(d.birthday ?? d.dateOfBirth) },
-        { label: 'Phone', value: str(d.phoneNumber) ?? phone }
-      ]);
-    const slip = providerSlip(d, fields, str(d.photo));
-    if (!slip.pdfBase64 && !slip.pdfUrl) return { ok: true, message: result.message, userData: slip.userData, raw: result.raw };
-    return { ok: true, message: result.message, userData: slip.userData, pdfBase64: slip.pdfBase64, pdfUrl: slip.pdfUrl, raw: result.raw };
-  }
-};
+}

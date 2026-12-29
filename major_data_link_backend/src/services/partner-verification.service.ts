@@ -27,6 +27,7 @@ import { prisma } from '../lib/prisma.js';
 import { ApiError } from '../middleware/error.js';
 import { isProviderEnabled } from './provider-settings.service.js';
 import { createPartnerRequestUpdate } from './partner-request-update.service.js';
+import { verificationFailureReason } from '../lib/verification-failure-reason.js';
 
 type PartnerSlipResult = {
   status: boolean | 'pending'; message: string; reference: string; balanceAfter: number;
@@ -536,6 +537,7 @@ export async function purchasePartnerSlip(params: {
     const reversed = await reversePartnerPurchase(debit.transaction.id, message);
     return { status: false, message: 'The provider did not return an immediate result. Your payment has been refunded; please try again later.', reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
   }
+  const failureMessages: string[] = provider.ok ? [] : [provider.message];
   for (const fallbackProvider of fallbackProviders) {
     if (!canTryNextVerificationProvider(provider, params.fallbackOnPending === true)) break;
     const fallbackCall = params.callByProvider[fallbackProvider];
@@ -544,6 +546,7 @@ export async function purchasePartnerSlip(params: {
     actualProvider = fallbackProvider;
     try {
       provider = await callPartnerSlipProvider(params.service, fallbackProvider, debit.transaction.reference, fallbackCall);
+      if (!provider.ok) failureMessages.push(provider.message);
     } catch (fallbackError) {
       const message = fallbackError instanceof Error ? fallbackError.message : 'The fallback provider could not complete the lookup.';
       const reversed = await reversePartnerPurchase(debit.transaction.id, message);
@@ -552,21 +555,18 @@ export async function purchasePartnerSlip(params: {
   }
   if (!provider.ok) {
     if (provider.pending) {
-      const message = provider.message || 'The provider has not confirmed this verification yet.';
+      const message = verificationFailureReason(failureMessages);
       if (provider.stopFallback) {
-        const current = await prisma.partnerTransaction.findUniqueOrThrow({ where: { id: debit.transaction.id } });
-        await prisma.partnerTransaction.update({ where: { id: current.id }, data: { metadata: {
-          ...((current.metadata as Record<string, unknown> | null) ?? {}), provider_outcome: 'success_missing_document',
-          ...(provider.providerRef ? { provider_reference: provider.providerRef } : {})
-        } as Prisma.InputJsonValue } });
+        await leavePartnerSlipForReconciliation(debit.transaction.id, actualProvider, provider.message, provider.providerRef);
+        return { status: 'pending', processing: false, message: 'The provider confirmed verification, but the slip needs review. Please do not submit it again.',
+          reference: debit.transaction.reference, balanceAfter: koboToNaira(debit.transaction.balanceAfterKobo) };
       }
       const reversed = await reversePartnerPurchase(debit.transaction.id, message);
-      return { status: false, message: provider.stopFallback
-        ? 'The provider confirmed the verification but did not return the slip. Your payment has been refunded and we will review the provider result. The system stopped without charging another provider.'
-        : 'This provider requires delayed processing, which is not supported for instant verification slips. Your payment has been refunded.', reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
+      return { status: false, message: `${verificationFailureReason(failureMessages)} Your payment has been refunded.`, reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
     }
-    const reversed = await reversePartnerPurchase(debit.transaction.id, provider.message);
-    return { status: false, message: provider.message, reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
+    const message = verificationFailureReason(failureMessages);
+    const reversed = await reversePartnerPurchase(debit.transaction.id, message);
+    return { status: false, message, reference: reversed.reference, balanceAfter: koboToNaira(reversed.balanceAfterKobo) };
   }
   // Record the provider that ACTUALLY fulfilled this request, not a hardcoded 'techhub'.
   const storedUserData = compactVerificationUserData(provider.userData);
@@ -602,6 +602,7 @@ async function settlePartnerSlip(input: {
   let actualProvider = primaryProvider;
   try {
     let provider: Awaited<ReturnType<typeof primaryCall>> = await callPartnerSlipProvider(params.service, primaryProvider, debit.transaction.reference, primaryCall);
+    const failureMessages: string[] = provider.ok ? [] : [provider.message];
     for (const fallbackProvider of fallbackProviders) {
       if (!canTryNextVerificationProvider(provider, params.fallbackOnPending === true)) break;
       const fallbackCall = params.callByProvider[fallbackProvider];
@@ -609,6 +610,7 @@ async function settlePartnerSlip(input: {
       console.info('[partner-verification] definitive-failure fallback', JSON.stringify({ reference: debit.transaction.reference, from: actualProvider, to: fallbackProvider }));
       actualProvider = fallbackProvider;
       provider = await callPartnerSlipProvider(params.service, fallbackProvider, debit.transaction.reference, fallbackCall);
+      if (!provider.ok) failureMessages.push(provider.message);
     }
     if (!provider.ok) {
       if (provider.pending) {
@@ -619,9 +621,10 @@ async function settlePartnerSlip(input: {
         await flagPartnerPendingReconciliation({ transactionId: latest.id, provider: actualProvider, providerRef: provider.providerRef ?? undefined, providerMessage: provider.message });
         return;
       }
-      const reversed = await reversePartnerPurchase(debit.transaction.id, provider.message);
+      const message = verificationFailureReason(failureMessages);
+      const reversed = await reversePartnerPurchase(debit.transaction.id, message);
       await prisma.partnerTransaction.update({ where: { id: reversed.id }, data: { metadata: {
-        ...((reversed.metadata as Record<string, unknown> | null) ?? {}), slip_processing: 'failed', failure_reason: provider.message
+        ...((reversed.metadata as Record<string, unknown> | null) ?? {}), slip_processing: 'failed', failure_reason: message
       } as Prisma.InputJsonValue } });
       return;
     }

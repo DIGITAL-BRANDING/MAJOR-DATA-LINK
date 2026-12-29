@@ -12,6 +12,7 @@ import {
 } from '../lib/verification-slip.js';
 import { prisma } from '../lib/prisma.js';
 import { publicVerificationMessage } from '../lib/public-verification-message.js';
+import { verificationFailureReason } from '../lib/verification-failure-reason.js';
 import { ApiError } from '../middleware/error.js';
 import { debitWallet, refundWallet } from './wallet.service.js';
 import { recordProviderDebit } from './provider-ledger.service.js';
@@ -924,6 +925,7 @@ async function purchaseSlip(params: {
     }
   };
   let result: TechhubSlipResult = await callProvider(primaryProvider, call);
+  const failureMessages: string[] = result.ok ? [] : [result.message];
 
   // A provider's explicit failure is a definitive response, so try the next
   // configured provider regardless of the failure message. A pending result
@@ -943,12 +945,25 @@ async function purchaseSlip(params: {
     }
     actualProvider = fallbackProvider;
     result = await callProvider(fallbackProvider, fallbackCall);
+    if (!result.ok) failureMessages.push(result.message);
     if (result.ok || (result.pending && params.fallbackOnPending !== true)) break;
     canTryFallback = canFallback(result);
   }
 
   if (result.pending) {
-    const message = 'The provider did not return an immediate result. Your payment has been refunded; please try again later.';
+    if (result.stopFallback) {
+      const message = 'The provider confirmed verification, but the slip needs review. Please do not submit it again.';
+      const metadata = (debit.transaction.metadata as Record<string, unknown> | null) ?? {};
+      await prisma.transaction.updateMany({
+        where: { id: debit.transaction.id, status: TransactionStatus.PENDING },
+        data: { provider: actualProvider, metadata: { ...metadata, slip_processing: 'unknown', provider_outcome: 'success_missing_document' } as Prisma.InputJsonValue }
+      });
+      await flagPendingReconciliation({ transactionId: debit.transaction.id, provider: actualProvider, providerRef: result.providerRef, providerMessage: message });
+      return { status: false, pending: true, processing: false, message, reference: debit.reference,
+        transactionId: debit.transaction.id, balanceAfter: debit.balanceAfter };
+    }
+    const reason = verificationFailureReason(failureMessages);
+    const message = `${reason} Your payment has been refunded.`;
     const balanceAfterKobo = await failSlipAndRefund({ transactionId: debit.transaction.id, userId: params.userId, provider: actualProvider, providerRef: result.providerRef, message, metadata: debit.transaction.metadata as Record<string, unknown> | null, raw: result.raw });
     return {
       status: false,
@@ -1072,10 +1087,7 @@ async function purchaseSlip(params: {
   }
 
   const existingMetadata = debit.transaction.metadata as Record<string, unknown> | null;
-  const failureReason = publicVerificationMessage(
-    result.message,
-    'Your request could not be completed. Please check the details and try again.'
-  );
+  const failureReason = verificationFailureReason(failureMessages);
   await prisma.transaction.update({
     where: { id: debit.transaction.id },
     data: {
