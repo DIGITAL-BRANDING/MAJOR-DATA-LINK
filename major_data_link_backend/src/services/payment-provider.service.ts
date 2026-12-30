@@ -33,6 +33,7 @@ export async function provisionInstantVirtualAccount(userId: string) {
 
 export type DynamicFundingAccount = {
   provider: 'paystack' | 'katpay';
+  katpayProfile?: 'funding';
   /** Stored as Transaction.reference - what the webhook and /fund/verify match against. */
   reference: string;
   /** Extra id needed to poll the gateway's own status endpoint. Only KatPay needs this today. */
@@ -64,11 +65,13 @@ export async function createDynamicFundingAccount(params: {
       amount: params.amount,
       customerName: params.fullName,
       customerEmail: params.email,
-      merchantReference: reference
+      merchantReference: reference,
+      profile: 'funding'
     });
 
     return {
       provider: 'katpay',
+      katpayProfile: 'funding',
       reference,
       providerReference: payment.uuid,
       accountNumber: payment.payment_account.account_number,
@@ -110,7 +113,8 @@ export async function verifyDynamicFunding(transaction: {
     const metadata = transaction.metadata as { provider_reference?: string } | null;
     if (!metadata?.provider_reference) return 'pending';
 
-    const status = await katpayService.getTransferPaymentStatus(metadata.provider_reference);
+    const profile = (metadata as { katpay_profile?: string }).katpay_profile === 'funding' ? 'funding' : 'legacy';
+    const status = await katpayService.getTransferPaymentStatus(metadata.provider_reference, profile);
     // See the comment on KatpayTransferPayment['status'] in katpay.service.ts -
     // KatPay's docs don't confirm whether the terminal value is 'success' or
     // 'completed', so both are accepted here rather than guessing one.

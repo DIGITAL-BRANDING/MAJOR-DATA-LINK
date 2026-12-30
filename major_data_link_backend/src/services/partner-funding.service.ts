@@ -99,7 +99,8 @@ export async function createPartnerDynamicFunding(partnerId: string, amount: num
     amountKobo: nairaToKobo(amount), balanceBeforeKobo: partner.walletBalanceKobo, balanceAfterKobo: partner.walletBalanceKobo,
     provider: funding.provider, providerRef: funding.providerReference ?? null, reference: funding.reference,
     idempotencyKey: `fund:${funding.reference}`, description: `Partner wallet funding via ${funding.provider} (exact transfer)`,
-    metadata: { account_number: funding.accountNumber, account_name: funding.accountName, bank_name: funding.bankName ?? null, expires_at: funding.expiresAt ?? null, provider_reference: funding.providerReference ?? null }
+    metadata: { account_number: funding.accountNumber, account_name: funding.accountName, bank_name: funding.bankName ?? null, expires_at: funding.expiresAt ?? null, provider_reference: funding.providerReference ?? null,
+      ...(funding.katpayProfile ? { katpay_profile: funding.katpayProfile } : {}) }
   }});
   return funding;
 }

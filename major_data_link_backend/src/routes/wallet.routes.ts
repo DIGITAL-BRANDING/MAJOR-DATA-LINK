@@ -163,7 +163,8 @@ walletRoutes.post('/fund/dynamic', async (req, res) => {
     metadata: {
       payment_method: 'dynamic_transfer',
       account_number: funding.accountNumber,
-      provider_reference: funding.providerReference ?? null
+      provider_reference: funding.providerReference ?? null,
+      ...(funding.katpayProfile ? { katpay_profile: funding.katpayProfile } : {})
     }
   });
 

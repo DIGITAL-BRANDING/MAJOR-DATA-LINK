@@ -33,7 +33,7 @@ export async function provisionKatpayBatch() {
 export function startKatpayProvisioningWorker() {
   if (!katpayProvisioningEnabled()) {
     if (env.VIRTUAL_ACCOUNT_FUNDING_ENABLED && env.KATPAY_INSTANT_VA_ENABLED) {
-      console.warn('[katpay-provisioning] disabled: configure KATPAY_SECRET_KEY, KATPAY_PUBLIC_KEY and KATPAY_MERCHANT_ID');
+      console.warn('[katpay-provisioning] disabled: configure KATPAY_FUNDING_SECRET_KEY, KATPAY_FUNDING_PUBLIC_KEY and KATPAY_FUNDING_MERCHANT_ID (or the legacy shared KATPAY keys)');
     }
     return () => {};
   }

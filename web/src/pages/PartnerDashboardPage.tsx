@@ -89,7 +89,10 @@ type Wallet = {
   virtual_account_bank: string | null;
 };
 type ApiKey = { id: string; name: string; key_prefix: string; last_used_at: string | null; revoked_at: string | null; created_at: string };
-type Summary = { today_calls: number; total_calls: number; total_spend: number; successful_calls: number; failed_calls: number };
+type Summary = {
+  today_calls: number; total_calls: number; total_spend: number; successful_calls: number; failed_calls: number;
+  subscription_assignment?: { code: string; name: string; price: number; payment_ready: boolean } | null;
+};
 type CallsOverviewPoint = { date: string; calls: number };
 type PriceRow = { service: string; label: string; unit_price: number };
 type PricingCategory = 'airtime' | 'data' | 'cable' | 'education' | 'electricity' | 'nin' | 'bvn' | 'jamb' | 'cac' | 'tax' | 'other';
@@ -707,6 +710,22 @@ export default function PartnerDashboardPage() {
           </section>
         )}
 
+        {showView('overview') && summary?.subscription_assignment && (
+          <section className="mt-6 flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-blue-200 bg-gradient-to-r from-blue-50 to-white p-5 shadow-sm">
+            <div className="flex min-w-0 items-start gap-3">
+              <span className="mt-0.5 inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-blue-100 text-brand-700"><Tag size={19} /></span>
+              <div className="min-w-0">
+                <p className="text-xs font-bold uppercase tracking-[0.14em] text-brand-700">{t('partnerPortal.subscriptions.assignedOverview')}</p>
+                <h2 className="mt-1 truncate text-lg font-bold text-slate-900">{summary.subscription_assignment.name}</h2>
+                <p className="mt-1 text-sm text-slate-600">₦{summary.subscription_assignment.price.toLocaleString(undefined, { minimumFractionDigits: 2 })} · {t('partnerPortal.subscriptions.adminAssignedHint')}</p>
+              </div>
+            </div>
+            <Link to="/partner-dashboard?view=subscriptions" className="inline-flex shrink-0 items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-800">
+              {t('partnerPortal.subscriptions.openPayment')} <ArrowRight size={15} />
+            </Link>
+          </section>
+        )}
+
         {partner.status !== 'active' && (
           <section
             className={`mt-6 flex items-start gap-3 rounded-2xl border p-5 ${
@@ -1116,7 +1135,7 @@ function PartnerOnboardingCenter({
 
 type PartnerSubscriptionRule = { category: string; label: string; enabled: boolean; fixed_price: number | null; discount_percent: number };
 type PartnerSubscriptionPlan = { id: string; code: string; name: string; description: string | null; price: number; is_active: boolean; service_rules: PartnerSubscriptionRule[] };
-type SubscriptionCheckout = { amount: number; reference: string; account_number: string | null; account_name: string | null; bank_name: string | null; expires_at: string | null; checkout_url: string | null; status: 'pending' | 'review'; message?: string | null };
+type SubscriptionCheckout = { amount: number; reference: string; plan_name?: string | null; account_number: string | null; account_name: string | null; bank_name: string | null; expires_at: string | null; checkout_url: string | null; status: 'pending' | 'review' | 'failed'; message?: string | null };
 type SubscriptionPaymentStatus = { status: 'pending' | 'success' | 'failed' | 'review'; reference: string; planName?: string | null; message?: string };
 
 function PartnerSubscriptionsPanel() {
@@ -1126,6 +1145,7 @@ function PartnerSubscriptionsPanel() {
   const [checkout, setCheckout] = useState<SubscriptionCheckout | null>(null);
   const [paymentStatus, setPaymentStatus] = useState<SubscriptionPaymentStatus | null>(null);
   const [loading, setLoading] = useState(true);
+  const [generating, setGenerating] = useState(false);
   const [error, setError] = useState('');
 
   async function loadOverview() {
@@ -1159,6 +1179,20 @@ function PartnerSubscriptionsPanel() {
     catch { setError(t('partnerPortal.subscriptions.copyFailed')); }
   }
 
+  async function generatePayment() {
+    setGenerating(true);
+    setError('');
+    try {
+      const response = await portalFetch<{ data: SubscriptionCheckout }>('/subscriptions/checkout', { method: 'POST', body: {} });
+      setCheckout(response.data);
+      setPaymentStatus(null);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : t('partnerPortal.subscriptions.checkoutFailed'));
+    } finally {
+      setGenerating(false);
+    }
+  }
+
   return <section id="subscriptions" className="mt-6 scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
     <div className="bg-gradient-to-r from-slate-950 via-blue-950 to-brand-800 px-5 py-6 text-white sm:px-7">
       <div className="flex items-center gap-3"><Tag size={20} className="text-blue-200" /><div><h2 className="text-2xl font-bold">{t('partnerPortal.subscriptions.title')}</h2><p className="mt-1 text-sm text-blue-100/80">{t('partnerPortal.subscriptions.subtitle')}</p></div></div>
@@ -1171,22 +1205,24 @@ function PartnerSubscriptionsPanel() {
         <p className="mt-1 text-sm text-slate-600">{current.description || current.code}</p>
         <div className="mt-4 grid gap-2 sm:grid-cols-2">{current.service_rules.filter((rule) => rule.enabled).map((rule) => <div key={rule.category} className="flex items-start justify-between gap-3 rounded-lg border border-emerald-100 bg-white px-3 py-2 text-xs"><span className="font-semibold text-slate-700">{rule.label}</span><span className="shrink-0 font-bold text-slate-900">{rule.fixed_price !== null ? `₦${rule.fixed_price.toLocaleString()} / ${t('partnerPortal.subscriptions.request')}` : `${rule.discount_percent}% ${t('partnerPortal.subscriptions.off')}`}</span></div>)}</div>
       </div> : !assigned && !loading ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">{t('partnerPortal.subscriptions.standardFunding')}</div> : null}
-      {assigned && checkout && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 sm:p-5">
+      {assigned && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 sm:p-5">
         <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.adminAssigned')}</p>
         <h3 className="mt-1 text-lg font-bold text-slate-900">{assigned.name}</h3>
         <p className="mt-1 text-sm text-slate-600">{t('partnerPortal.subscriptions.adminAssignedHint')}</p>
-        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.exactTransfer')}</p><p className="mt-1 text-2xl font-extrabold text-slate-950">₦{checkout.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p></div><span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-blue-800">{paymentStatus?.status === 'success' ? t('partnerPortal.subscriptions.paid') : paymentStatus?.status === 'failed' ? t('partnerPortal.subscriptions.failed') : paymentStatus?.status === 'review' ? t('partnerPortal.subscriptions.review') : t('partnerPortal.subscriptions.waiting')}</span></div>
-        {checkout.status === 'pending' && checkout.account_number && <div className="mt-4 grid gap-2 rounded-xl border border-blue-100 bg-white p-4 text-sm sm:grid-cols-3">
+        <div className="mt-4 flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.exactTransfer')}</p><p className="mt-1 text-2xl font-extrabold text-slate-950">₦{(checkout?.amount ?? assigned.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}</p></div>{checkout && <span className={`rounded-full px-3 py-1 text-xs font-bold ${checkout.status === 'failed' || paymentStatus?.status === 'failed' ? 'bg-rose-100 text-rose-800' : checkout.status === 'review' || paymentStatus?.status === 'review' ? 'bg-amber-100 text-amber-800' : paymentStatus?.status === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-blue-800'}`}>{checkout.status === 'failed' || paymentStatus?.status === 'failed' ? t('partnerPortal.subscriptions.failed') : checkout.status === 'review' || paymentStatus?.status === 'review' ? t('partnerPortal.subscriptions.review') : paymentStatus?.status === 'success' ? t('partnerPortal.subscriptions.paid') : t('partnerPortal.subscriptions.waiting')}</span>}</div>
+        {checkout?.status === 'pending' && checkout.account_number && <div className="mt-4 grid gap-2 rounded-xl border border-blue-100 bg-white p-4 text-sm sm:grid-cols-3">
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.bank')}</p><p className="font-bold text-slate-900">{checkout.bank_name ?? 'KatPay'}</p></div>
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountName')}</p><p className="font-bold text-slate-900">{checkout.account_name ?? '—'}</p></div>
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountNumber')}</p><div className="flex items-center gap-2"><p className="font-bold tracking-wide text-slate-900">{checkout.account_number}</p><button type="button" onClick={() => void copyAccount(checkout.account_number!)} aria-label={t('partnerPortal.subscriptions.copyAccount')} className="rounded-md p-1.5 text-brand-700 hover:bg-blue-50"><Copy size={15} /></button></div></div>
         </div>}
-        <p className="mt-3 text-xs text-slate-600">{t('partnerPortal.subscriptions.reference')}: <span className="font-mono font-semibold">{checkout.reference}</span>{checkout.expires_at ? ` · ${t('partnerPortal.subscriptions.expires')} ${new Date(checkout.expires_at).toLocaleString()}` : ''}</p>
-        {checkout.status === 'pending' && checkout.checkout_url && <a href={checkout.checkout_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800">{t('partnerPortal.subscriptions.payKatPay')} <ArrowRight size={15} /></a>}
-        <p className="mt-2 text-xs text-slate-600">{checkout.message ?? paymentStatus?.message ?? t('partnerPortal.subscriptions.polling')}</p>
+        {checkout && <><p className="mt-3 text-xs text-slate-600">{t('partnerPortal.subscriptions.reference')}: <span className="font-mono font-semibold">{checkout.reference}</span>{checkout.expires_at ? ` · ${t('partnerPortal.subscriptions.expires')} ${new Date(checkout.expires_at).toLocaleString()}` : ''}</p>
+          {checkout.status === 'pending' && checkout.checkout_url && <a href={checkout.checkout_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800">{t('partnerPortal.subscriptions.payKatPay')} <ArrowRight size={15} /></a>}
+          <p className="mt-2 text-xs text-slate-600">{checkout.message ?? paymentStatus?.message ?? t('partnerPortal.subscriptions.polling')}</p>
+        </>}
+        {(!checkout || checkout.status === 'failed') && <button type="button" onClick={() => void generatePayment()} disabled={generating || loading} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-800 disabled:cursor-wait disabled:opacity-60">
+          {generating ? <LoaderCircle className="animate-spin" size={16} /> : <ArrowRight size={16} />}{generating ? t('partnerPortal.subscriptions.generating') : t('partnerPortal.subscriptions.generatePayment')}
+        </button>}
       </div>}
-      {assigned && !checkout && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{t('partnerPortal.subscriptions.pendingSetup')}</div>}
-      {!checkout && paymentStatus?.status === 'failed' && <div role="status" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{paymentStatus.message || t('partnerPortal.subscriptions.failed')}</div>}
       {loading && <div className="flex items-center gap-2 py-4 text-sm text-slate-500"><LoaderCircle className="animate-spin" size={17} />{t('partnerPortal.subscriptions.loading')}</div>}
     </div>
   </section>;

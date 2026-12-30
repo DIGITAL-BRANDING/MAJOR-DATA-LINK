@@ -3,15 +3,56 @@ import { ApiError } from '../middleware/error.js';
 
 const KATPAY_BASE_URL = 'https://api.katpay.co/v1';
 
-function headers() {
-  if (!env.KATPAY_SECRET_KEY || !env.KATPAY_PUBLIC_KEY) {
-    throw new ApiError(500, 'KatPay is not configured on this server', 'KATPAY_NOT_CONFIGURED');
+export type KatpayProfile = 'funding' | 'subscription' | 'legacy';
+
+function credentials(profile: KatpayProfile) {
+  if (profile === 'legacy') {
+    return {
+      secretKey: env.KATPAY_SECRET_KEY?.trim(),
+      publicKey: env.KATPAY_PUBLIC_KEY?.trim(),
+      merchantId: env.KATPAY_MERCHANT_ID?.trim(),
+      callbackUrl: env.KATPAY_CALLBACK_URL,
+      webhookSecret: env.KATPAY_WEBHOOK_SECRET?.trim() || env.KATPAY_SECRET_KEY?.trim()
+    };
+  }
+  const funding = profile === 'funding';
+  return {
+    secretKey: (funding ? env.KATPAY_FUNDING_SECRET_KEY : env.KATPAY_SUBSCRIPTION_SECRET_KEY)?.trim() || env.KATPAY_SECRET_KEY?.trim(),
+    publicKey: (funding ? env.KATPAY_FUNDING_PUBLIC_KEY : env.KATPAY_SUBSCRIPTION_PUBLIC_KEY)?.trim() || env.KATPAY_PUBLIC_KEY?.trim(),
+    merchantId: funding ? env.KATPAY_FUNDING_MERCHANT_ID?.trim() || env.KATPAY_MERCHANT_ID?.trim() : undefined,
+    callbackUrl: (funding ? env.KATPAY_FUNDING_CALLBACK_URL : env.KATPAY_SUBSCRIPTION_CALLBACK_URL)?.trim() || env.KATPAY_CALLBACK_URL,
+    webhookSecret: (funding ? env.KATPAY_FUNDING_WEBHOOK_SECRET : env.KATPAY_SUBSCRIPTION_WEBHOOK_SECRET)?.trim() || env.KATPAY_WEBHOOK_SECRET?.trim() ||
+      (funding ? env.KATPAY_FUNDING_SECRET_KEY : env.KATPAY_SUBSCRIPTION_SECRET_KEY)?.trim() || env.KATPAY_SECRET_KEY?.trim()
+  };
+}
+
+function headers(profile: KatpayProfile = 'funding') {
+  const config = credentials(profile);
+  if (!config.secretKey || !config.publicKey) {
+    throw new ApiError(500, `KatPay ${profile} credentials are not configured`, 'KATPAY_NOT_CONFIGURED');
   }
   return {
-    Authorization: `Bearer ${env.KATPAY_SECRET_KEY}`,
+    Authorization: `Bearer ${config.secretKey}`,
     'Content-Type': 'application/json',
-    'api-key': env.KATPAY_PUBLIC_KEY
+    'api-key': config.publicKey
   };
+}
+
+export function katpayProfileConfigured(profile: KatpayProfile) {
+  const config = credentials(profile);
+  return Boolean(config.secretKey && config.publicKey && (profile === 'subscription' || config.merchantId));
+}
+
+/** Candidate signing secrets are exposed only to the webhook verifier, never to API responses. */
+export function katpayWebhookSecretCandidates(): Array<{ profile: KatpayProfile; secret: string }> {
+  const candidates = (['funding', 'subscription', 'legacy'] as const)
+    .map((profile) => ({ profile, secret: credentials(profile).webhookSecret }))
+    .filter((candidate): candidate is { profile: KatpayProfile; secret: string } => Boolean(candidate.secret));
+  return candidates;
+}
+
+export function katpayWebhookReady() {
+  return katpayWebhookSecretCandidates().length > 0;
 }
 
 /**
@@ -82,8 +123,9 @@ export const katpayService = {
    * like tryProvisionInstantVirtualAccount does for Paystack.
    */
   async createVirtualAccount(params: { email: string; name: string; phoneNumber: string; bankCode?: string[] }) {
-    if (!env.KATPAY_MERCHANT_ID) {
-      throw new ApiError(500, 'KATPAY_MERCHANT_ID is not configured', 'KATPAY_NOT_CONFIGURED');
+    const config = credentials('funding');
+    if (!config.merchantId) {
+      throw new ApiError(500, 'KatPay funding merchant ID is not configured', 'KATPAY_NOT_CONFIGURED');
     }
     // KatPay's example uses E.164 Nigerian numbers. Older accounts may have
     // been registered with the local 080... format.
@@ -95,14 +137,14 @@ export const katpayService = {
     }
     const response = await fetch(`${KATPAY_BASE_URL}/virtual-accounts`, {
       method: 'POST',
-      headers: headers(),
+      headers: headers('funding'),
       signal: AbortSignal.timeout(12000),
       body: JSON.stringify({
         email: params.email,
         name: params.name,
         phoneNumber,
         bankCode: params.bankCode ?? [env.KATPAY_VIRTUAL_ACCOUNT_BANK_CODE],
-        merchantID: env.KATPAY_MERCHANT_ID
+        merchantID: config.merchantId
       })
     });
     if (!response.ok) {
@@ -132,19 +174,22 @@ export const katpayService = {
     description?: string;
     expiresInMinutes?: number;
     metadata?: Record<string, unknown>;
+    profile?: KatpayProfile;
   }) {
-    if (!env.KATPAY_CALLBACK_URL) {
-      throw new ApiError(500, 'KATPAY_CALLBACK_URL is not configured', 'KATPAY_NOT_CONFIGURED');
+    const profile = params.profile ?? 'funding';
+    const config = credentials(profile);
+    if (!config.callbackUrl) {
+      throw new ApiError(500, `KatPay ${profile} callback URL is not configured`, 'KATPAY_NOT_CONFIGURED');
     }
     const response = await fetch(`${KATPAY_BASE_URL}/transfer-payments`, {
       method: 'POST',
-      headers: headers(),
+      headers: headers(profile),
       body: JSON.stringify({
         amount: params.amount,
         customer_name: params.customerName,
         customer_email: params.customerEmail,
         customer_phone: params.customerPhone,
-        callback_url: env.KATPAY_CALLBACK_URL,
+        callback_url: config.callbackUrl,
         merchant_reference: params.merchantReference,
         description: params.description,
         expires_in: params.expiresInMinutes ?? 30,
@@ -160,9 +205,9 @@ export const katpayService = {
    * principle as paystackService.verifyTransaction — used as the /fund/verify
    * fallback and before crediting a wallet from a webhook event.
    */
-  async getTransferPaymentStatus(uuid: string) {
+  async getTransferPaymentStatus(uuid: string, profile: KatpayProfile = 'funding') {
     const response = await fetch(`${KATPAY_BASE_URL}/transfer-payments/${encodeURIComponent(uuid)}`, {
-      headers: headers()
+      headers: headers(profile)
     });
     const data = (await response.json()) as KatpayEnvelope<KatpayTransferPayment>;
     return unwrap(response, data, 'KATPAY_TRANSFER_PAYMENT_STATUS_FAILED', 'Failed to fetch transfer payment status');
@@ -206,7 +251,7 @@ export const katpayService = {
    * deliberately does NOT use KATPAY_BASE_URL.
    */
   async listBanks() {
-    const response = await fetch('https://api.katpay.co/api/bank-list', { headers: headers() });
+    const response = await fetch('https://api.katpay.co/api/bank-list', { headers: headers('funding') });
     const data = (await response.json()) as KatpayEnvelope<Array<{ bankCode: string; bankName: string }>>;
     const banks = unwrap(response, data, 'KATPAY_BANK_LIST_FAILED', 'Failed to fetch bank list');
     return banks.map((bank) => ({ name: bank.bankName, code: bank.bankCode }));

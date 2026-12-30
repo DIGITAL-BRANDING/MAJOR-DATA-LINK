@@ -1,6 +1,6 @@
 import { env } from '../config/env.js';
 import { prisma } from '../lib/prisma.js';
-import { katpayService } from './katpay.service.js';
+import { katpayProfileConfigured, katpayService } from './katpay.service.js';
 import { ApiError } from '../middleware/error.js';
 import { randomUUID } from 'node:crypto';
 
@@ -19,7 +19,7 @@ let gatewayCooldownUntil = 0;
 
 export function katpayProvisioningEnabled() {
   return Boolean(env.VIRTUAL_ACCOUNT_FUNDING_ENABLED && env.KATPAY_INSTANT_VA_ENABLED &&
-    env.KATPAY_SECRET_KEY?.trim() && env.KATPAY_PUBLIC_KEY?.trim() && env.KATPAY_MERCHANT_ID?.trim());
+    katpayProfileConfigured('funding'));
 }
 
 export function katpayGatewayCoolingDown() {

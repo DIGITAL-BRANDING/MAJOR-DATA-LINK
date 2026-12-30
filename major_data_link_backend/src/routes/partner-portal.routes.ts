@@ -34,7 +34,7 @@ import { PartnerWebhookDeliveryStatus, Prisma, TransactionStatus, TransactionTyp
 import { listPartnerEnterprisePrices } from '../services/partner-enterprise-catalog.service.js';
 import { getPartnerAccessSummary } from '../services/partner-access.service.js';
 import { createEnterpriseOfferCode, ensurePartnerEnterpriseOfferCode } from '../services/partner-enterprise-profile.service.js';
-import { getPartnerSubscriptionOverview, getPartnerSubscriptionPaymentStatus } from '../services/partner-subscription.service.js';
+import { createPartnerSubscriptionCheckout, getPartnerSubscriptionOverview, getPartnerSubscriptionPaymentStatus } from '../services/partner-subscription.service.js';
 import { PARTNER_SUBSCRIPTION_CATEGORY_LABELS } from '../services/partner-subscription-rules.js';
 import { PARTNER_PORTAL_LOGIN_SELECT, PARTNER_PORTAL_PROFILE_SELECT } from '../lib/partner-select.js';
 
@@ -502,6 +502,11 @@ partnerPortalRoutes.get('/subscriptions', requirePartnerSession, async (req, res
   } });
 });
 
+partnerPortalRoutes.post('/subscriptions/checkout', requirePartnerSession, async (req, res) => {
+  const checkout = await createPartnerSubscriptionCheckout(req.partner!.id);
+  res.status(201).json({ status: true, message: 'Exact KatPay subscription payment is ready.', data: checkout });
+});
+
 partnerPortalRoutes.get('/subscriptions/checkout/:reference', requirePartnerSession, async (req, res) => {
   const reference = z.string().trim().min(1).max(100).parse(req.params.reference);
   const result = await getPartnerSubscriptionPaymentStatus(req.partner!.id, reference);
@@ -630,6 +635,12 @@ partnerPortalRoutes.get('/summary', requirePartnerSession, async (req, res) => {
         active: subscription.isActive,
         assigned_at: subscriptionOverview?.activatedAt?.toISOString() ?? null,
         renews: false
+      } : null,
+      subscription_assignment: subscriptionOverview?.assigned ? {
+        code: subscriptionOverview.assigned.code,
+        name: subscriptionOverview.assigned.name,
+        price: koboToNaira(subscriptionOverview.assigned.priceKobo),
+        payment_ready: Boolean(subscriptionOverview.checkout && subscriptionOverview.checkout.status !== 'failed')
       } : null
     }
   });

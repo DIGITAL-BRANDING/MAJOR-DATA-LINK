@@ -234,13 +234,25 @@ const EnvSchema = z.object({
   KATPAY_SECRET_KEY: z.string().optional(),
   KATPAY_PUBLIC_KEY: z.string().optional(),
   KATPAY_MERCHANT_ID: z.string().optional(),
+  // Product-specific credentials take precedence over the legacy shared keys.
+  // Funding includes static accounts and wallet top-ups; subscription credentials
+  // are only used for exact-fee partner subscription payments.
+  KATPAY_FUNDING_SECRET_KEY: z.string().optional(),
+  KATPAY_FUNDING_PUBLIC_KEY: z.string().optional(),
+  KATPAY_FUNDING_MERCHANT_ID: z.string().optional(),
+  KATPAY_SUBSCRIPTION_SECRET_KEY: z.string().optional(),
+  KATPAY_SUBSCRIPTION_PUBLIC_KEY: z.string().optional(),
+  KATPAY_SUBSCRIPTION_WEBHOOK_SECRET: z.string().optional(),
   // Used as the callback_url when creating a /v1/transfer-payments (dynamic funding)
   // order - KatPay POSTs the signed confirmation here once the customer's transfer lands.
   KATPAY_CALLBACK_URL: z.string().url().optional(),
+  KATPAY_FUNDING_CALLBACK_URL: z.string().url().optional(),
+  KATPAY_SUBSCRIPTION_CALLBACK_URL: z.string().url().optional(),
   // HMAC key used to verify X-Katpay-Signature on inbound webhooks (see
   // webhook.routes.ts). KatPay's docs don't show a separate webhook-only secret, so
   // this defaults to KATPAY_SECRET_KEY unless you're given a distinct one.
   KATPAY_WEBHOOK_SECRET: z.string().optional(),
+  KATPAY_FUNDING_WEBHOOK_SECRET: z.string().optional(),
   // Bank code(s) passed as the `bankCode` array when creating a static virtual account
   // (POST /v1/virtual-accounts). KatPay lists WEMA and TITAN as active codes.
   KATPAY_VIRTUAL_ACCOUNT_BANK_CODE: z.string().default('WEMA'),

@@ -11,7 +11,7 @@ import {
   markFundingFailed
 } from '../services/wallet.service.js';
 import { paystackService } from '../services/paystack.service.js';
-import { katpayService } from '../services/katpay.service.js';
+import { katpayService, katpayWebhookReady, katpayWebhookSecretCandidates, type KatpayProfile } from '../services/katpay.service.js';
 import { creditPartnerDirectDeposit, creditPartnerFundingByReference } from '../services/partner-funding.service.js';
 import { advanceSession } from '../services/whatsapp-session.service.js';
 import { partnerVerification } from '../services/partner-verification.service.js';
@@ -151,7 +151,7 @@ webhookRoutes.get('/katpay', (_req, res) => {
   res.json({
     status: true,
     webhook: 'katpay',
-    ready: Boolean(env.KATPAY_WEBHOOK_SECRET ?? env.KATPAY_SECRET_KEY),
+    ready: katpayWebhookReady(),
     message: 'POST signed KatPay events to this path'
   });
 });
@@ -359,11 +359,11 @@ webhookRoutes.post('/katpay', async (req, res) => {
   });
   const signature = req.header('x-katpay-signature');
   const timestamp = req.header('x-katpay-timestamp');
-  const secret = env.KATPAY_WEBHOOK_SECRET ?? env.KATPAY_SECRET_KEY;
+  const secretCandidates = katpayWebhookSecretCandidates();
 
-  if (!secret || !signature || !timestamp) {
+  if (!secretCandidates.length || !signature || !timestamp) {
     console.warn('[katpay-webhook] rejected - missing required data', {
-      hasSecret: Boolean(secret),
+      hasSecret: secretCandidates.length > 0,
       hasSignatureHeader: Boolean(signature),
       hasTimestampHeader: Boolean(timestamp),
       contentType: req.header('content-type') ?? null
@@ -401,12 +401,12 @@ webhookRoutes.post('/katpay', async (req, res) => {
   }
 
   const signedPayload = `${timestamp}.${rawBody.toString('utf8')}`;
-  const expectedSignature = crypto.createHmac('sha256', secret).update(signedPayload).digest('hex');
-
   const signatureBuffer = Buffer.from(signature);
-  const expectedBuffer = Buffer.from(expectedSignature);
-  const signatureValid =
-    signatureBuffer.length === expectedBuffer.length && crypto.timingSafeEqual(signatureBuffer, expectedBuffer);
+  const validProfiles = secretCandidates.flatMap(({ profile, secret }) => {
+    const expectedBuffer = Buffer.from(crypto.createHmac('sha256', secret).update(signedPayload).digest('hex'));
+    return signatureBuffer.length === expectedBuffer.length && crypto.timingSafeEqual(signatureBuffer, expectedBuffer) ? [profile] : [];
+  });
+  const signatureValid = validProfiles.length > 0;
 
   if (!signatureValid) {
     // Never log the secret or the raw signature/body content here (both are
@@ -416,9 +416,9 @@ webhookRoutes.post('/katpay', async (req, res) => {
     // secret/algorithm mismatch with KatPay's dashboard config).
     console.error('[katpay-webhook] rejected - signature verification failed', {
       receivedSignatureLength: signatureBuffer.length,
-      expectedSignatureLength: expectedBuffer.length,
+      checkedSecretCount: secretCandidates.length,
       bodyByteLength: rawBody.length,
-      usingWebhookSpecificSecret: Boolean(env.KATPAY_WEBHOOK_SECRET)
+      usingProductSpecificSecrets: Boolean(env.KATPAY_FUNDING_WEBHOOK_SECRET || env.KATPAY_SUBSCRIPTION_WEBHOOK_SECRET)
     });
     return res.status(401).json({ error: 'Invalid signature' });
   }
@@ -440,11 +440,14 @@ webhookRoutes.post('/katpay', async (req, res) => {
   const eventTypeRaw = event.event_type ?? event.event;
   const eventType = typeof eventTypeRaw === 'string' ? eventTypeRaw.trim().toLowerCase() : undefined;
 
+  const signatureAllows = (profile: KatpayProfile) => validProfiles.includes(profile);
+
   try {
     // KatPay documents both names for a successful static-account deposit.
     // Some merchant accounts receive `transaction.completed` instead of the
     // more specific virtual-account event, so both must credit the same way.
     if (eventType === 'virtual_account.payment_received' || eventType === 'transaction.completed') {
+      if (!signatureAllows('funding') && !signatureAllows('legacy')) return res.status(401).json({ error: 'Invalid signature for KatPay funding webhook' });
       const transaction = event.data?.transaction ?? {};
       const virtualAccount = event.data?.virtual_account ?? {};
       const orderStatus = normalizeKatpayStatus(transaction.order_status);
@@ -533,10 +536,15 @@ webhookRoutes.post('/katpay', async (req, res) => {
         // /wallet/fund/dynamic created it (see payment-provider.service.ts).
         const partnerFunding = await prisma.partnerTransaction.findUnique({ where: { reference } });
         const pending = await prisma.transaction.findUnique({ where: { reference } });
+        const metadata = (partnerFunding?.metadata ?? pending?.metadata) as { katpay_profile?: string } | null;
+        const expectedProfile: KatpayProfile = partnerFunding?.type === TransactionType.PARTNER_SUBSCRIPTION
+          ? (metadata?.katpay_profile === 'subscription' ? 'subscription' : 'legacy')
+          : (metadata?.katpay_profile === 'funding' ? 'funding' : 'legacy');
+        if (!signatureAllows(expectedProfile)) return res.status(401).json({ error: 'Invalid signature for KatPay payment webhook' });
         const uuid = ((partnerFunding?.metadata ?? pending?.metadata) as { provider_reference?: string } | null)?.provider_reference;
 
         if (uuid) {
-          const verified = await katpayService.getTransferPaymentStatus(uuid);
+          const verified = await katpayService.getTransferPaymentStatus(uuid, expectedProfile);
           // Accept both 'success' and 'completed' - see the comment on
           // KatpayTransferPayment['status'] in katpay.service.ts for why.
           if (verified.status === 'success' || verified.status === 'completed') {

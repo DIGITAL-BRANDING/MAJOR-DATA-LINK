@@ -15,6 +15,11 @@ export type PartnerSubscriptionServiceRuleInput = {
 
 const PLAN_INCLUDE = { serviceRules: { orderBy: { category: 'asc' as const } }, _count: { select: { partners: true } } };
 
+function katpayProfileForSubscriptionMetadata(metadata: Record<string, unknown>): 'subscription' | 'legacy' {
+  // Pre-split transactions were created with the shared legacy keys.
+  return metadata.katpay_profile === 'subscription' ? 'subscription' : 'legacy';
+}
+
 export async function listPartnerSubscriptionPlans() {
   return prisma.partnerSubscriptionPlan.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }], include: PLAN_INCLUDE });
 }
@@ -27,7 +32,10 @@ export async function getPartnerSubscriptionOverview(partnerId: string) {
   } });
   let checkout: ReturnType<typeof subscriptionCheckoutPayload> | null = null;
   if (partner?.pendingSubscriptionPlan) {
-    const payment = await prisma.partnerTransaction.findFirst({ where: { partnerId, type: TransactionType.PARTNER_SUBSCRIPTION, status: TransactionStatus.PENDING }, orderBy: { createdAt: 'desc' } });
+    const payment = await prisma.partnerTransaction.findFirst({
+      where: { partnerId, type: TransactionType.PARTNER_SUBSCRIPTION, status: { in: [TransactionStatus.PENDING, TransactionStatus.FAILED] } },
+      orderBy: { createdAt: 'desc' }
+    });
     if (payment) {
       const metadata = (payment.metadata as Record<string, unknown> | null) ?? {};
       if (metadata.plan_id === partner.pendingSubscriptionPlan.id) checkout = subscriptionCheckoutPayload(payment, metadata);
@@ -89,14 +97,58 @@ export async function savePartnerSubscriptionPlan(input: {
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-export async function createPartnerSubscriptionCheckout(partnerId: string, planId: string) {
-  const [partner, plan] = await Promise.all([
-    prisma.partner.findUnique({ where: { id: partnerId }, select: { id: true, businessName: true, email: true, phone: true, status: true, subscriptionPlanId: true, pendingSubscriptionPlanId: true, walletBalanceKobo: true } }),
-    prisma.partnerSubscriptionPlan.findUnique({ where: { id: planId }, include: { serviceRules: { where: { isEnabled: true } } } })
-  ]);
+export async function assignPartnerSubscriptionPlan(partnerId: string, planId: string) {
+  let partner = await prisma.partner.findUnique({ where: { id: partnerId }, select: {
+    id: true, status: true, subscriptionPlanId: true, pendingSubscriptionPlanId: true
+  } });
+  const plan = await prisma.partnerSubscriptionPlan.findUnique({ where: { id: planId }, include: { serviceRules: { where: { isEnabled: true } } } });
   if (!partner || partner.status !== 'ACTIVE') throw new ApiError(403, 'An active partner account is required to subscribe.', 'PARTNER_NOT_ACTIVE');
   if (!plan || !plan.isActive) throw new ApiError(404, 'This subscription type is unavailable.', 'SUBSCRIPTION_PLAN_NOT_FOUND');
   if (partner.subscriptionPlanId === plan.id) throw new ApiError(409, 'This subscription type is already active on this partner.', 'SUBSCRIPTION_ALREADY_ACTIVE');
+  if (!plan.serviceRules.length) throw new ApiError(422, 'This subscription type has no enabled services yet.', 'SUBSCRIPTION_HAS_NO_SERVICES');
+  if (plan.priceKobo <= 0n) throw new ApiError(422, 'This subscription type has no payable KatPay amount configured.', 'SUBSCRIPTION_PRICE_REQUIRED');
+
+  const pending = await prisma.partnerTransaction.findFirst({ where: { partnerId, type: TransactionType.PARTNER_SUBSCRIPTION, status: TransactionStatus.PENDING }, orderBy: { createdAt: 'desc' } });
+  if (pending) {
+    const metadata = (pending.metadata as Record<string, unknown> | null) ?? {};
+    if (metadata.plan_id !== plan.id) {
+      const providerReference = typeof metadata.provider_reference === 'string' ? metadata.provider_reference : pending.providerRef;
+      if (providerReference) {
+        const payment = await katpayService.getTransferPaymentStatus(providerReference, katpayProfileForSubscriptionMetadata(metadata));
+        if (payment.status === 'success' || payment.status === 'completed') {
+          await completePartnerSubscriptionPayment(pending.reference, payment);
+          partner = await prisma.partner.findUniqueOrThrow({ where: { id: partnerId }, select: { id: true, status: true, subscriptionPlanId: true, pendingSubscriptionPlanId: true } });
+          if (partner.subscriptionPlanId === plan.id) throw new ApiError(409, 'This subscription type is already active on this partner.', 'SUBSCRIPTION_ALREADY_ACTIVE');
+        } else if (payment.status === 'failed' || payment.status === 'expired') {
+          await markPartnerSubscriptionPaymentFailed(pending.reference, `KatPay payment ${payment.status}.`);
+        } else {
+          throw new ApiError(409, 'The existing exact-fee KatPay payment is still open. Let it expire or finish before changing this assignment.', 'SUBSCRIPTION_CHECKOUT_PENDING');
+        }
+      } else {
+        throw new ApiError(409, 'The existing KatPay subscription payment needs reconciliation before changing this assignment.', 'SUBSCRIPTION_PAYMENT_REVIEW');
+      }
+    } else {
+      if (partner.pendingSubscriptionPlanId !== plan.id) await prisma.partner.update({ where: { id: partnerId }, data: { pendingSubscriptionPlanId: plan.id } });
+      return plan;
+    }
+  }
+
+  await prisma.partner.update({ where: { id: partnerId }, data: { pendingSubscriptionPlanId: plan.id } });
+  return plan;
+}
+
+/** Creates an exact-fee KatPay transfer only after the partner requests payment from their portal. */
+export async function createPartnerSubscriptionCheckout(partnerId: string) {
+  const partner = await prisma.partner.findUnique({ where: { id: partnerId }, select: {
+    id: true, businessName: true, email: true, phone: true, status: true, subscriptionPlanId: true,
+    pendingSubscriptionPlanId: true, walletBalanceKobo: true
+  } });
+  if (!partner || partner.status !== 'ACTIVE') throw new ApiError(403, 'An active partner account is required to subscribe.', 'PARTNER_NOT_ACTIVE');
+  const planId = partner.pendingSubscriptionPlanId;
+  if (!planId) throw new ApiError(403, 'Your administrator has not assigned a subscription type.', 'SUBSCRIPTION_NOT_ASSIGNED');
+  const plan = await prisma.partnerSubscriptionPlan.findUnique({ where: { id: planId }, include: { serviceRules: { where: { isEnabled: true } } } });
+  if (!plan || !plan.isActive) throw new ApiError(409, 'Your assigned subscription type is unavailable. Contact your administrator.', 'SUBSCRIPTION_PLAN_NOT_FOUND');
+  if (partner.subscriptionPlanId === plan.id) throw new ApiError(409, 'This subscription type is already active on your partner account.', 'SUBSCRIPTION_ALREADY_ACTIVE');
   if (!plan.serviceRules.length) throw new ApiError(422, 'This subscription type has no enabled services yet.', 'SUBSCRIPTION_HAS_NO_SERVICES');
   if (plan.priceKobo <= 0n) throw new ApiError(422, 'This subscription type has no payable KatPay amount configured.', 'SUBSCRIPTION_PRICE_REQUIRED');
 
@@ -107,11 +159,10 @@ export async function createPartnerSubscriptionCheckout(partnerId: string, planI
     if (Number.isFinite(expiry) && expiry <= Date.now()) {
       await markPartnerSubscriptionPaymentFailed(pending.reference, 'KatPay payment account expired.');
     } else if (typeof metadata.provider_reference === 'string') {
-      if (metadata.plan_id === plan.id) {
-        if (partner.pendingSubscriptionPlanId !== plan.id) await prisma.partner.update({ where: { id: partnerId }, data: { pendingSubscriptionPlanId: plan.id } });
-        return subscriptionCheckoutPayload(pending, metadata);
-      }
-      throw new ApiError(409, 'Finish or allow the current subscription payment to expire before choosing another type.', 'SUBSCRIPTION_CHECKOUT_PENDING');
+      if (metadata.plan_id === plan.id) return subscriptionCheckoutPayload(pending, metadata);
+      throw new ApiError(409, 'Finish or allow the current subscription payment to expire before starting another.', 'SUBSCRIPTION_CHECKOUT_PENDING');
+    } else {
+      throw new ApiError(409, 'A subscription payment is already being prepared. Refresh this page shortly.', 'SUBSCRIPTION_CHECKOUT_PENDING');
     }
   }
 
@@ -119,7 +170,7 @@ export async function createPartnerSubscriptionCheckout(partnerId: string, planI
   const payment = await katpayService.createTransferPayment({
     amount: koboToNaira(plan.priceKobo), customerName: partner.businessName, customerEmail: partner.email,
     customerPhone: partner.phone ?? undefined, merchantReference: reference, description: `Partner subscription: ${plan.name}`,
-    expiresInMinutes: 30, metadata: { partner_id: partner.id, plan_id: plan.id, plan_code: plan.code }
+    expiresInMinutes: 30, metadata: { partner_id: partner.id, plan_id: plan.id, plan_code: plan.code }, profile: 'subscription'
   });
   const expectedKobo = plan.priceKobo;
   const providerAmountKobo = Number.isFinite(payment.amount) ? nairaToKobo(payment.amount) : null;
@@ -139,6 +190,7 @@ export async function createPartnerSubscriptionCheckout(partnerId: string, planI
       description: `Partner subscription payment: ${plan.name}`,
       metadata: {
         service: 'PARTNER_SUBSCRIPTION', plan_id: plan.id, plan_code: plan.code, plan_name: plan.name,
+        katpay_profile: 'subscription',
         provider_reference: payment.uuid, account_number: payment.payment_account.account_number,
         account_name: payment.payment_account.account_name, bank_name: payment.payment_account.bank_name,
         expires_at: payment.expires_at, checkout_url: payment.checkout_url,
@@ -157,7 +209,7 @@ export async function clearPartnerSubscriptionAssignment(partnerId: string) {
     const metadata = (pending.metadata as Record<string, unknown> | null) ?? {};
     const providerReference = typeof metadata.provider_reference === 'string' ? metadata.provider_reference : pending.providerRef;
     if (!providerReference) throw new ApiError(409, 'The pending KatPay payment needs reconciliation before removing this subscription assignment.', 'SUBSCRIPTION_PAYMENT_REVIEW');
-    const payment = await katpayService.getTransferPaymentStatus(providerReference);
+    const payment = await katpayService.getTransferPaymentStatus(providerReference, katpayProfileForSubscriptionMetadata(metadata));
     if (payment.status === 'success' || payment.status === 'completed') await completePartnerSubscriptionPayment(pending.reference, payment);
     else if (payment.status === 'failed' || payment.status === 'expired') await markPartnerSubscriptionPaymentFailed(pending.reference, `KatPay payment ${payment.status}.`);
     else throw new ApiError(409, 'The assigned KatPay transfer is still open. Wait for it to finish or expire before clearing this subscription.', 'SUBSCRIPTION_CHECKOUT_PENDING');
@@ -165,7 +217,7 @@ export async function clearPartnerSubscriptionAssignment(partnerId: string) {
   return prisma.partner.update({ where: { id: partnerId }, data: { subscriptionPlanId: null, pendingSubscriptionPlanId: null, subscriptionActivatedAt: null } });
 }
 
-function subscriptionCheckoutPayload(transaction: { reference: string; amountKobo: bigint }, metadata: Record<string, unknown>) {
+function subscriptionCheckoutPayload(transaction: { reference: string; amountKobo: bigint; status: TransactionStatus }, metadata: Record<string, unknown>) {
   return {
     reference: transaction.reference,
     plan_name: typeof metadata.plan_name === 'string' ? metadata.plan_name : null,
@@ -175,8 +227,8 @@ function subscriptionCheckoutPayload(transaction: { reference: string; amountKob
     bank_name: typeof metadata.bank_name === 'string' ? metadata.bank_name : null,
     expires_at: typeof metadata.expires_at === 'string' ? metadata.expires_at : null,
     checkout_url: typeof metadata.checkout_url === 'string' ? metadata.checkout_url : null,
-    status: typeof metadata.payment_review === 'string' ? 'review' : 'pending',
-    message: typeof metadata.payment_review === 'string' ? metadata.payment_review : null
+    status: typeof metadata.payment_review === 'string' ? 'review' : transaction.status === TransactionStatus.FAILED ? 'failed' : 'pending',
+    message: typeof metadata.payment_review === 'string' ? metadata.payment_review : typeof metadata.failure_reason === 'string' ? metadata.failure_reason : null
   };
 }
 
@@ -243,10 +295,6 @@ export async function markPartnerSubscriptionPaymentFailed(reference: string, re
     status: TransactionStatus.FAILED,
     metadata: { ...metadata, failure_reason: reason, failed_at: new Date().toISOString() } as Prisma.InputJsonValue
   } });
-  if (changed.count) {
-    const planId = typeof metadata.plan_id === 'string' ? metadata.plan_id : null;
-    if (planId) await prisma.partner.updateMany({ where: { id: transaction.partnerId, pendingSubscriptionPlanId: planId }, data: { pendingSubscriptionPlanId: null } });
-  }
   if (!changed.count) return prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
   return prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
 }
@@ -260,7 +308,7 @@ export async function getPartnerSubscriptionPaymentStatus(partnerId: string, ref
   if (typeof metadata.payment_review === 'string') return { status: 'review' as const, reference, message: metadata.payment_review };
   const providerReference = typeof metadata.provider_reference === 'string' ? metadata.provider_reference : transaction.providerRef;
   if (!providerReference) return { status: 'review' as const, reference, message: 'Payment reference needs admin review.' };
-  const payment = await katpayService.getTransferPaymentStatus(providerReference);
+  const payment = await katpayService.getTransferPaymentStatus(providerReference, katpayProfileForSubscriptionMetadata(metadata));
   if (payment.status === 'success' || payment.status === 'completed') {
     const completed = await completePartnerSubscriptionPayment(reference, payment);
     return completed.status === TransactionStatus.SUCCESS

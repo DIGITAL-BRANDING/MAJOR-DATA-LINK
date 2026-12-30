@@ -6,7 +6,7 @@ import { koboToNaira } from '../lib/money.js';
 import { ApiError } from '../middleware/error.js';
 import { getPartnerActivitySummary, manualPartnerWalletAdjustment } from '../services/partner-wallet.service.js';
 import { reconcilePartnerPendingFundingByAdmin } from '../services/partner-funding.service.js';
-import { clearPartnerSubscriptionAssignment, createPartnerSubscriptionCheckout, listPartnerSubscriptionPlans } from '../services/partner-subscription.service.js';
+import { assignPartnerSubscriptionPlan, clearPartnerSubscriptionAssignment, listPartnerSubscriptionPlans } from '../services/partner-subscription.service.js';
 import { notifyPartnerSafely } from '../services/notification.service.js';
 
 declare module 'express-session' {
@@ -110,13 +110,13 @@ export function registerPartnerLookupRoutes(router: Router) {
         await logAdminAction({ adminId: admin.id, action: 'PARTNER_SUBSCRIPTION_ASSIGNMENT_CLEARED', targetType: 'Partner', targetId: partnerId, metadata: { by: admin.id } });
         return res.redirect(backTo('Subscription assignment cleared. This partner is back on the standard wallet-funding model.', 'success'));
       }
-      const checkout = await createPartnerSubscriptionCheckout(partnerId, planId);
+      const plan = await assignPartnerSubscriptionPlan(partnerId, planId);
       await notifyPartnerSafely({ partnerId, type: 'SYSTEM', title: 'Subscription plan assigned',
-        body: `${checkout.plan_name ?? 'Your subscription plan'} was assigned by an administrator. Open Partner Portal → Subscriptions to view the exact KatPay transfer details.`,
-        data: { reference: checkout.reference, route: '/partner-dashboard?view=subscriptions' }, dedupeKey: `partner-subscription-assigned:${checkout.reference}` });
+        body: `${plan.name} was assigned by an administrator. Open Partner Portal → Subscriptions, then generate the exact KatPay payment when you are ready.`,
+        data: { route: '/partner-dashboard?view=subscriptions' }, dedupeKey: `partner-subscription-assigned:${partnerId}:${plan.id}:${Date.now()}` });
       await logAdminAction({ adminId: admin.id, action: 'PARTNER_SUBSCRIPTION_PLAN_ASSIGNED', targetType: 'Partner', targetId: partnerId,
-        metadata: { planId, paymentReference: checkout.reference, amount: checkout.amount } });
-      return res.redirect(backTo(`Subscription plan assigned. The partner can pay the exact ₦${checkout.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })} KatPay amount from their portal; the plan activates after payment confirmation.`, 'success'));
+        metadata: { planId } });
+      return res.redirect(backTo(`Subscription plan assigned. The partner can generate the exact ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })} KatPay payment from their portal; the plan activates after payment confirmation.`, 'success'));
     } catch (error) {
       const message = error instanceof ApiError ? error.message : 'Could not assign this subscription type.';
       console.error('[partner-lookup] subscription assignment failed:', error);
@@ -563,7 +563,7 @@ function renderPage(params: {
     ? `<div class="card">
       <h2>Partner subscription</h2>
       ${subscriptionStorageReady ? `<p class="hint">${partner.subscriptionPlan ? `Active type <b>${escape(partner.subscriptionPlan.name)}</b> (${escape(partner.subscriptionPlan.code)})${partner.subscriptionActivatedAt ? ` · activated ${partner.subscriptionActivatedAt.toLocaleDateString('en-NG')}` : ''}` : 'No active subscription type; standard wallet funding remains in effect.'}${partner.pendingSubscriptionPlanId ? ` · Payment pending for the admin-assigned plan.` : ''}</p>
-      <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assign this plan and create its exact KatPay payment for the partner? It activates after payment confirmation.' : 'Clear this partner subscription and return them to standard wallet funding?')">
+      <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assign this plan? The partner will generate its exact KatPay payment from their portal.' : 'Clear this partner subscription and return them to standard wallet funding?')">
         <input type="hidden" name="partner_id" value="${escape(partner.id)}"><input type="hidden" name="q" value="${escape(q)}">
         <select name="subscription_plan_id" aria-label="Partner subscription type">
           <option value="">Standard wallet funding (no subscription)</option>
