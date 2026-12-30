@@ -503,8 +503,9 @@ partnerPortalRoutes.get('/subscriptions', requirePartnerSession, async (req, res
 });
 
 partnerPortalRoutes.post('/subscriptions/checkout', requirePartnerSession, async (req, res) => {
-  const checkout = await createPartnerSubscriptionCheckout(req.partner!.id);
-  res.status(201).json({ status: true, message: 'Exact KatPay subscription payment is ready.', data: checkout });
+  const body = z.object({ bvn: z.string().trim().length(11).optional() }).strict().optional().parse(req.body);
+  const checkout = await createPartnerSubscriptionCheckout(req.partner!.id, body?.bvn);
+  res.status(201).json({ status: true, message: 'Exact subscription payment details are ready.', data: checkout });
 });
 
 partnerPortalRoutes.get('/subscriptions/checkout/:reference', requirePartnerSession, async (req, res) => {

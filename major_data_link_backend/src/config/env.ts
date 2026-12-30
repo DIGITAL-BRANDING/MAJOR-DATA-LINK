@@ -227,8 +227,8 @@ const EnvSchema = z.object({
   // IP addresses can rotate between their webhook workers, so authentication
   // must rely on this merchant-specific secret rather than an IP allowlist.
   ZENITHPAY_WEBHOOK_SECRET: z.string().min(16).optional(),
-  // Subscription-only PWT credentials and callback verification. These never
-  // fall back to the DVA/funding credentials above.
+  // Subscription-only ZenithPay credentials for PWT checkout and the BVN-based
+  // dedicated-account fallback. These never fall back to funding credentials.
   ZENITHPAY_SUBSCRIPTION_BASE_URL: z.string().url().default('https://zenithpay.ng'),
   ZENITHPAY_SUBSCRIPTION_API_KEY: z.string().min(16).optional(),
   ZENITHPAY_SUBSCRIPTION_WEBHOOK_SECRET: z.string().min(16).optional(),

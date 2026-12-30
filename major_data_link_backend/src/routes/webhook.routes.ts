@@ -170,7 +170,7 @@ webhookRoutes.get('/zenithpay', (req, res) => {
   res.json({
     status: true,
     webhook: 'zenithpay',
-    ready: Boolean(env.ZENITHPAY_WEBHOOK_SECRET),
+    ready: Boolean(env.ZENITHPAY_WEBHOOK_SECRET || env.ZENITHPAY_SUBSCRIPTION_WEBHOOK_SECRET || env.ZENITHPAY_SUBSCRIPTION_API_KEY),
     signature_required: true,
     source_ip: remoteIp || null,
     message: 'POST signed ZenithPay dedicated-account payment events to this path'
@@ -184,13 +184,16 @@ webhookRoutes.post('/zenithpay', async (req, res) => {
 
   const timestamp = req.header('x-zenithpay-timestamp')?.trim() ?? '';
   const receivedSignature = req.header('x-zenithpay-signature')?.trim() ?? '';
-  const secret = env.ZENITHPAY_WEBHOOK_SECRET;
-  if (!timestamp || !receivedSignature || !secret) {
+  const secrets = [...new Set([
+    env.ZENITHPAY_WEBHOOK_SECRET,
+    env.ZENITHPAY_SUBSCRIPTION_WEBHOOK_SECRET ?? env.ZENITHPAY_SUBSCRIPTION_API_KEY
+  ].filter((value): value is string => Boolean(value)))];
+  if (!timestamp || !receivedSignature || !secrets.length) {
     console.warn('[zenithpay-webhook] rejected - missing authentication data', {
       remoteIp,
       hasTimestamp: Boolean(timestamp),
       hasSignature: Boolean(receivedSignature),
-      secretConfigured: Boolean(secret)
+      secretConfigured: secrets.length > 0
     });
     return res.status(401).json({ status: false, message: 'Missing webhook authentication information' });
   }
@@ -201,14 +204,12 @@ webhookRoutes.post('/zenithpay', async (req, res) => {
     return res.status(401).json({ status: false, message: 'Invalid or expired webhook timestamp' });
   }
 
-  const expectedSignature = crypto
-    .createHmac('sha256', secret)
-    .update(`${timestamp}.`)
-    .update(rawBody)
-    .digest('hex');
   const receivedBuffer = Buffer.from(receivedSignature, 'utf8');
-  const expectedBuffer = Buffer.from(expectedSignature, 'utf8');
-  if (receivedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(receivedBuffer, expectedBuffer)) {
+  const signatureValid = secrets.some((candidate) => {
+    const expectedBuffer = Buffer.from(crypto.createHmac('sha256', candidate).update(`${timestamp}.`).update(rawBody).digest('hex'), 'utf8');
+    return receivedBuffer.length === expectedBuffer.length && crypto.timingSafeEqual(receivedBuffer, expectedBuffer);
+  });
+  if (!signatureValid) {
     console.warn('[zenithpay-webhook] rejected - invalid signature', { remoteIp });
     return res.status(401).json({ status: false, message: 'Invalid webhook signature' });
   }
@@ -239,6 +240,46 @@ webhookRoutes.post('/zenithpay', async (req, res) => {
     const normalizedAccountNumber = String(accountNumber).trim();
     const providerReference = String(reference).trim();
     const amountKobo = BigInt(Math.round(amount * 100));
+    const subscriptionTransferRef = `zenithpay:virtual-account:${providerReference}`;
+    const alreadyRecordedTransfer = await prisma.partnerTransaction.findFirst({ where: {
+      provider: 'zenithpay',
+      providerRef: subscriptionTransferRef
+    }, select: { id: true } });
+    if (alreadyRecordedTransfer) return res.sendStatus(200);
+
+    // Subscription-only dedicated accounts are retained on the pending
+    // subscription ledger row, separate from the partner's normal funding
+    // account. Match the exact account first so DVA callbacks can activate a
+    // plan without accidentally treating that payment as wallet funding.
+    const subscriptionAccounts = await prisma.partnerTransaction.findMany({
+      where: {
+        type: TransactionType.PARTNER_SUBSCRIPTION,
+        provider: 'zenithpay',
+        AND: [
+          { metadata: { path: ['payment_method'], equals: 'dedicated_virtual_account' } },
+          { metadata: { path: ['account_number'], equals: normalizedAccountNumber } }
+        ]
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20
+    });
+    const pendingSubscription = subscriptionAccounts.find((row) => row.status === TransactionStatus.PENDING);
+    const subscriptionOwner = pendingSubscription ?? subscriptionAccounts[0];
+    if (pendingSubscription?.amountKobo === amountKobo) {
+      const completed = await completePartnerSubscriptionPayment(pendingSubscription.reference, {
+        status: 'success',
+        amount: Number(amountKobo) / 100,
+        currency: 'NGN',
+        providerReference: subscriptionTransferRef
+      });
+      if (completed.status === TransactionStatus.SUCCESS) return res.sendStatus(200);
+      // Admin changed the assignment or another guard requested review. Do
+      // not activate; record the received money as wallet funding instead.
+    }
+    if (subscriptionOwner) {
+      await creditPartnerDirectDeposit({ reference: providerReference, amountKobo, partnerId: subscriptionOwner.partnerId, provider: 'zenithpay', channel: 'zenithpay_subscription_virtual_account' });
+      return res.sendStatus(200);
+    }
     const partner = await prisma.partner.findUnique({ where: { virtualAccountNumber: normalizedAccountNumber } });
     if (partner) {
       await creditPartnerDirectDeposit({ reference: providerReference, amountKobo, partnerId: partner.id, provider: 'zenithpay', channel: 'zenithpay_virtual_account' });

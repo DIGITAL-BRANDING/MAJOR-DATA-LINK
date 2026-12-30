@@ -206,7 +206,8 @@ partnerApiRoutes.get('/subscriptions', async (req, res) => {
 });
 
 partnerApiRoutes.post('/subscriptions/checkout', async (req, res) => {
-  const checkout = await createPartnerSubscriptionCheckout(req.partner!.id);
+  const body = z.object({ bvn: z.string().trim().length(11).optional() }).strict().optional().parse(req.body);
+  const checkout = await createPartnerSubscriptionCheckout(req.partner!.id, body?.bvn);
   res.set('Cache-Control', 'no-store');
   res.status(201).json({ status: true, message: 'Exact subscription payment is ready.', data: checkout });
 });

@@ -68,9 +68,64 @@ async function pwtRequest(path: string, body: Record<string, unknown>, idempoten
   const data = await response.json().catch(() => null) as ZenithPayPwtResponse | null;
   if (!response.ok || !data || data.status !== true) {
     const reason = data ? pickText(data, ['message', 'error', 'detail']) : null;
+    // PWT is an account-level capability that ZenithPay must approve. Turn
+    // this known provider response into a safe, actionable partner message;
+    // there is no payment order to reconcile or pay when this is returned.
+    if (reason && /admin\s+approval\s+is\s+required\s+for\s+this\s+service/i.test(reason)) {
+      console.warn('[subscription-payment] ZenithPay PWT rejected initialization because merchant approval is required.');
+      throw new ApiError(
+        503,
+        'Online subscription checkout is not enabled for this merchant account. Enter the business owner’s BVN to request a dedicated virtual account instead. The subscription activates only after the exact plan amount is confirmed.',
+        'SUBSCRIPTION_PWT_APPROVAL_REQUIRED'
+      );
+    }
     throw new ApiError(502, reason ?? `ZenithPay payment request was not confirmed (HTTP ${response.status}).`, 'ZENITHPAY_SUBSCRIPTION_PROVIDER_ERROR');
   }
   return data;
+}
+
+async function assignDedicatedAccount(params: {
+  bvn: string;
+  accountName: string;
+  firstName: string;
+  lastName: string;
+  email: string;
+}, requestUrl: string, requestHeaders: Record<string, string>, logContext: string) {
+  const body = new URLSearchParams({
+    bvn: params.bvn,
+    account_name: params.accountName,
+    first_name: params.firstName,
+    last_name: params.lastName,
+    email: params.email
+  });
+  const response = await fetch(requestUrl, {
+    method: 'POST',
+    headers: { ...requestHeaders, 'Content-Type': 'application/x-www-form-urlencoded' },
+    body: body.toString(),
+    redirect: 'error',
+    signal: AbortSignal.timeout(20_000)
+  });
+  const data = await response.json().catch(() => ({})) as ZenithPayAssignmentResponse;
+  const successful = data.status === true || data.status === 'success' || data.response_code === '00';
+  if (!response.ok || !successful || !data.accountNumber || !data.accountName) {
+    const reason = data.message ?? data.error ?? 'ZenithPay could not assign a dedicated account';
+    const safeReason = params.bvn ? reason.split(params.bvn).join('[redacted]') : reason;
+    console.error(`${logContext} dedicated account assignment rejected`, {
+      httpStatus: response.status,
+      responseCode: data.response_code ?? null,
+      message: safeReason
+    });
+    if (/admin\s+approval\s+is\s+required\s+for\s+this\s+service/i.test(safeReason)) {
+      throw new ApiError(503, 'The subscription virtual account service is not approved for this merchant account yet. Contact K-TECH support to have the payment provider enable it.', 'SUBSCRIPTION_DVA_APPROVAL_REQUIRED');
+    }
+    throw new ApiError(502, safeReason, logContext === '[zenithpay-subscription]' ? 'ZENITHPAY_SUBSCRIPTION_DVA_FAILED' : 'ZENITHPAY_DEDICATED_ACCOUNT_FAILED');
+  }
+  return {
+    accountNumber: String(data.accountNumber).trim(),
+    accountName: String(data.accountName).trim(),
+    bankName: data.bankName?.trim() || 'ZenithPay',
+    accountReference: data.accountReference?.trim() || null
+  };
 }
 
 function baseUrl() {
@@ -102,38 +157,23 @@ export const zenithpayService = {
     lastName: string;
     email: string;
   }) {
-    const body = new URLSearchParams({
-      bvn: params.bvn,
-      account_name: params.accountName,
-      first_name: params.firstName,
-      last_name: params.lastName,
-      email: params.email
-    });
-    const response = await fetch(`${baseUrl()}/api/dedicated_account/assign`, {
-      method: 'POST',
-      headers: headers(),
-      body: body.toString()
-    });
+    return assignDedicatedAccount(params, `${baseUrl()}/api/dedicated_account/assign`, headers(), '[zenithpay]');
+  },
 
-    const data = (await response.json().catch(() => ({}))) as ZenithPayAssignmentResponse;
-    const successful = data.status === true || data.status === 'success' || data.response_code === '00';
-    if (!response.ok || !successful || !data.accountNumber || !data.accountName) {
-      const reason = data.message ?? data.error ?? 'ZenithPay could not assign a dedicated account';
-      // Logged without the BVN or the account details: only what ZenithPay says went wrong.
-      console.error('[zenithpay] dedicated account assignment rejected', {
-        httpStatus: response.status,
-        responseCode: data.response_code ?? null,
-        message: reason
-      });
-      throw new ApiError(502, reason, 'ZENITHPAY_DEDICATED_ACCOUNT_FAILED');
-    }
-
-    return {
-      accountNumber: String(data.accountNumber).trim(),
-      accountName: String(data.accountName).trim(),
-      bankName: data.bankName?.trim() || 'ZenithPay',
-      accountReference: data.accountReference?.trim() || null
-    };
+  /** Subscription-only DVA fallback; the full BVN is sent upstream but never stored locally. */
+  async assignSubscriptionDedicatedAccount(params: {
+    bvn: string;
+    accountName: string;
+    firstName: string;
+    lastName: string;
+    email: string;
+  }) {
+    return assignDedicatedAccount(
+      params,
+      `${env.ZENITHPAY_SUBSCRIPTION_BASE_URL.replace(/\/+$/, '')}/api/dedicated_account/assign`,
+      subscriptionHeaders(),
+      '[zenithpay-subscription]'
+    );
   },
 
   /** Initializes a payment-specific transfer order using the isolated subscription merchant profile. */

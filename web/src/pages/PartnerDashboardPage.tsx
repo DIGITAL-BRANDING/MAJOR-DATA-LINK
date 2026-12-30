@@ -195,6 +195,15 @@ async function refreshPartnerAccessToken() {
 }
 
 /** Attaches the portal session token and retries once after a silent refresh on a 401 - after that, the caller is logged out. */
+class PartnerPortalRequestError extends Error {
+  readonly code?: string;
+  constructor(message: string, code?: string) {
+    super(message);
+    this.name = 'PartnerPortalRequestError';
+    this.code = code;
+  }
+}
+
 async function portalFetch<T>(path: string, options: { method?: string; body?: unknown } = {}, isRetry = false): Promise<T> {
   const { method = 'GET', body } = options;
   const { access } = getTokens();
@@ -214,7 +223,10 @@ async function portalFetch<T>(path: string, options: { method?: string; body?: u
     throw new Error('SESSION_EXPIRED');
   }
 
-  if (!res.ok) throw new Error(payload?.message ?? 'Something went wrong. Please try again.');
+  if (!res.ok) {
+    const message = payload?.message ?? 'Something went wrong. Please try again.';
+    throw new PartnerPortalRequestError(message, typeof payload?.code === 'string' ? payload.code : undefined);
+  }
   return payload as T;
 }
 
@@ -1135,7 +1147,7 @@ function PartnerOnboardingCenter({
 
 type PartnerSubscriptionRule = { category: string; label: string; enabled: boolean; fixed_price: number | null; discount_percent: number };
 type PartnerSubscriptionPlan = { id: string; code: string; name: string; description: string | null; price: number; is_active: boolean; service_rules: PartnerSubscriptionRule[] };
-type SubscriptionCheckout = { amount: number; reference: string; provider?: 'katpay' | 'zenithpay'; plan_name?: string | null; account_number: string | null; account_name: string | null; bank_name: string | null; expires_at: string | null; checkout_url: string | null; status: 'pending' | 'review' | 'failed'; message?: string | null };
+type SubscriptionCheckout = { amount: number; reference: string; provider?: 'katpay' | 'zenithpay'; payment_method?: string | null; plan_name?: string | null; account_number: string | null; account_name: string | null; bank_name: string | null; expires_at: string | null; checkout_url: string | null; status: 'pending' | 'review' | 'failed'; message?: string | null };
 type SubscriptionPaymentStatus = { status: 'pending' | 'success' | 'failed' | 'review'; reference: string; planName?: string | null; message?: string };
 
 function PartnerSubscriptionsPanel() {
@@ -1146,6 +1158,8 @@ function PartnerSubscriptionsPanel() {
   const [paymentStatus, setPaymentStatus] = useState<SubscriptionPaymentStatus | null>(null);
   const [loading, setLoading] = useState(true);
   const [generating, setGenerating] = useState(false);
+  const [needsDvaBvn, setNeedsDvaBvn] = useState(false);
+  const [subscriptionBvn, setSubscriptionBvn] = useState('');
   const [error, setError] = useState('');
 
   async function loadOverview() {
@@ -1161,7 +1175,7 @@ function PartnerSubscriptionsPanel() {
   useEffect(() => { void loadOverview(); }, []);
 
   useEffect(() => {
-    if (!checkout || checkout.status !== 'pending' || ['success', 'failed', 'review'].includes(paymentStatus?.status ?? '')) return;
+    if (!checkout || checkout.status !== 'pending' || checkout.payment_method === 'dedicated_virtual_account' || ['success', 'failed', 'review'].includes(paymentStatus?.status ?? '')) return;
     const timer = window.setInterval(() => {
       void portalFetch<{ data: SubscriptionPaymentStatus }>(`/subscriptions/checkout/${encodeURIComponent(checkout.reference)}`)
         .then((response) => {
@@ -1179,18 +1193,35 @@ function PartnerSubscriptionsPanel() {
     catch { setError(t('partnerPortal.subscriptions.copyFailed')); }
   }
 
-  async function generatePayment() {
+  async function generatePayment(bvn?: string) {
     setGenerating(true);
     setError('');
     try {
-      const response = await portalFetch<{ data: SubscriptionCheckout }>('/subscriptions/checkout', { method: 'POST', body: {} });
+      const response = await portalFetch<{ data: SubscriptionCheckout }>('/subscriptions/checkout', { method: 'POST', body: bvn ? { bvn } : {} });
       setCheckout(response.data);
       setPaymentStatus(null);
+      setNeedsDvaBvn(false);
+      setSubscriptionBvn('');
     } catch (err) {
-      setError(err instanceof Error ? err.message : t('partnerPortal.subscriptions.checkoutFailed'));
+      if (err instanceof PartnerPortalRequestError && err.code === 'SUBSCRIPTION_PWT_APPROVAL_REQUIRED') {
+        setNeedsDvaBvn(true);
+        setError('');
+      } else {
+        setError(err instanceof Error ? err.message : t('partnerPortal.subscriptions.checkoutFailed'));
+      }
     } finally {
       setGenerating(false);
     }
+  }
+
+  async function checkDvaPayment() {
+    if (!checkout) return;
+    setError('');
+    try {
+      const response = await portalFetch<{ data: SubscriptionPaymentStatus }>(`/subscriptions/checkout/${encodeURIComponent(checkout.reference)}`);
+      setPaymentStatus(response.data);
+      if (response.data.status === 'success' || response.data.status === 'failed' || response.data.status === 'review') void loadOverview();
+    } catch (err) { setError(err instanceof Error ? err.message : t('partnerPortal.subscriptions.statusFailed')); }
   }
 
   return <section id="subscriptions" className="mt-6 scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
@@ -1231,12 +1262,22 @@ function PartnerSubscriptionsPanel() {
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountName')}</p><p className="font-bold text-slate-900">{checkout.account_name ?? '—'}</p></div>
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountNumber')}</p><div className="flex items-center gap-2"><p className="font-bold tracking-wide text-slate-900">{checkout.account_number}</p><button type="button" onClick={() => void copyAccount(checkout.account_number!)} aria-label={t('partnerPortal.subscriptions.copyAccount')} className="rounded-md p-1.5 text-brand-700 hover:bg-blue-50"><Copy size={15} /></button></div></div>
         </div>}
-        <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold text-amber-950">{t('partnerPortal.subscriptions.exactAmountWarning')}</p>
+        <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold text-amber-950">{checkout?.payment_method === 'dedicated_virtual_account' ? t('partnerPortal.subscriptions.exactVirtualAccountAmountWarning') : t('partnerPortal.subscriptions.exactAmountWarning')}</p>
         {checkout && <><p className="mt-3 text-xs text-slate-600">{t('partnerPortal.subscriptions.reference')}: <span className="font-mono font-semibold">{checkout.reference}</span>{checkout.expires_at ? ` · ${t('partnerPortal.subscriptions.expires')} ${new Date(checkout.expires_at).toLocaleString()}` : ''}</p>
           {checkout.status === 'pending' && checkout.checkout_url && <a href={checkout.checkout_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800">{t('partnerPortal.subscriptions.payProvider')} <ArrowRight size={15} /></a>}
-          <p className="mt-2 text-xs text-slate-600">{checkout.message ?? paymentStatus?.message ?? t('partnerPortal.subscriptions.polling')}</p>
+          <p className="mt-2 text-xs text-slate-600">{checkout.payment_method === 'dedicated_virtual_account' ? paymentStatus?.message ?? t('partnerPortal.subscriptions.virtualAccountWaiting') : checkout.message ?? paymentStatus?.message ?? t('partnerPortal.subscriptions.polling')}</p>
         </>}
-        {(!checkout || checkout.status === 'failed') && <button type="button" onClick={() => void generatePayment()} disabled={generating || loading} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-800 disabled:cursor-wait disabled:opacity-60">
+        {checkout?.payment_method === 'dedicated_virtual_account' && checkout.status === 'pending' && <button type="button" onClick={() => void checkDvaPayment()} className="mt-4 inline-flex items-center gap-2 rounded-lg border border-brand-200 bg-white px-4 py-2.5 text-sm font-bold text-brand-800 hover:bg-blue-50">{t('partnerPortal.subscriptions.checkPayment')}</button>}
+        {needsDvaBvn && <div className="mt-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+          <h4 className="font-bold text-amber-950">{t('partnerPortal.subscriptions.virtualAccountTitle')}</h4>
+          <p className="mt-1 text-sm text-amber-900">{t('partnerPortal.subscriptions.virtualAccountBvnHint')}</p>
+          <label className="mt-3 block text-sm font-semibold text-slate-800" htmlFor="subscription-owner-bvn">{t('partnerPortal.subscriptions.bvnLabel')}</label>
+          <input id="subscription-owner-bvn" value={subscriptionBvn} onChange={(event) => setSubscriptionBvn(event.target.value.replace(/\D/g, '').slice(0, 11))} inputMode="numeric" autoComplete="off" maxLength={11} className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm tracking-widest outline-none focus:border-brand-500 focus:ring-2 focus:ring-brand-100 sm:max-w-sm" />
+          <button type="button" onClick={() => void generatePayment(subscriptionBvn)} disabled={generating || loading || subscriptionBvn.length !== 11} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-800 disabled:cursor-not-allowed disabled:opacity-60">
+            {generating ? <LoaderCircle className="animate-spin" size={16} /> : <ArrowRight size={16} />}{generating ? t('partnerPortal.subscriptions.generating') : t('partnerPortal.subscriptions.generateVirtualAccount')}
+          </button>
+        </div>}
+        {(!checkout || checkout.status === 'failed') && !needsDvaBvn && <button type="button" onClick={() => void generatePayment()} disabled={generating || loading} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-800 disabled:cursor-wait disabled:opacity-60">
           {generating ? <LoaderCircle className="animate-spin" size={16} /> : <ArrowRight size={16} />}{generating ? t('partnerPortal.subscriptions.generating') : t('partnerPortal.subscriptions.generatePayment')}
         </button>}
       </div>}

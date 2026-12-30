@@ -369,6 +369,20 @@ Babu `plan_id` a body; endpoint ɗin yana amfani da plan da admin ya ware wa
 partner. Idan payment yana jiran biya, endpoint zai dawo da payment ɗin da yake
 akwai maimakon ƙirƙirar wani daban.
 
+Idan ZenithPay PWT ya dawo da `SUBSCRIPTION_PWT_APPROVAL_REQUIRED`, partner zai
+iya sake kiran wannan endpoint da BVN na mai kasuwancin domin a nemi dedicated
+virtual account ta credentials na subscription:
+
+```json
+{ "bvn": "12345678901" }
+```
+
+Ana tura BVN zuwa ZenithPay don neman account, amma ba a ajiye cikakken BVN a
+subscription records. Account ɗin yana cikin subscription
+payment intent. Ba a kunna plan sai signed ZenithPay webhook ya tabbatar da transfer
+da ya yi daidai da subscription fee. Idan amount ɗin bai yi daidai ba, plan ba zai
+kunna ba kuma transfer ɗin zai shiga wallet na partner.
+
 ```json
 {
   "status": true,
@@ -376,6 +390,7 @@ akwai maimakon ƙirƙirar wani daban.
   "data": {
     "reference": "NIMC-SUB-1798635012200-NAJC7WQM",
     "plan_name": "NIMC AGREGATOR TIER 2 = NOVICE",
+    "payment_method": "katpay_transfer",
     "amount": 25000,
     "account_number": "0123456789",
     "account_name": "PAYMENT ACCOUNT NAME",
@@ -397,6 +412,8 @@ X-API-Key: mdl_live_your_partner_api_key
 
 Response ɗin `data.status` zai zama `pending`, `success`, `failed`, ko `review`.
 Reference ɗin na partner account ɗin da ya ƙirƙira payment ne kawai zai yi aiki.
+Dedicated-account payments suna jiran signed webhook; `pending` yana nufin ba a
+tabbatar da transfer ba tukuna.
 Haka nan, ana iya duba wallet balance ta `GET /wallet/balance`. A kira waɗannan
 endpoints daga backend ɗin partner; kada a saka `X-API-Key` cikin browser code.
 
