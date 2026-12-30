@@ -6,7 +6,8 @@ import { koboToNaira } from '../lib/money.js';
 import { ApiError } from '../middleware/error.js';
 import { getPartnerActivitySummary, manualPartnerWalletAdjustment } from '../services/partner-wallet.service.js';
 import { reconcilePartnerPendingFundingByAdmin } from '../services/partner-funding.service.js';
-import { assignPartnerSubscription, listPartnerSubscriptionPlans } from '../services/partner-subscription.service.js';
+import { clearPartnerSubscriptionAssignment, createPartnerSubscriptionCheckout, listPartnerSubscriptionPlans } from '../services/partner-subscription.service.js';
+import { notifyPartnerSafely } from '../services/notification.service.js';
 
 declare module 'express-session' {
   interface SessionData {
@@ -92,21 +93,24 @@ export function registerPartnerLookupRoutes(router: Router) {
     if (!admin) return res.redirect('/admin/login');
     const q = field(req, 'q');
     const partnerId = field(req, 'partner_id');
-    const planId = field(req, 'subscription_plan_id') || null;
+    const planId = field(req, 'subscription_plan_id').trim();
     const backTo = (message: string, type: 'success' | 'error') => `/admin/partner-lookup?q=${encodeURIComponent(q)}&flash=${encodeURIComponent(`${type}:${message}`)}`;
-    if (!partnerId) return res.redirect(backTo('Select a partner before updating subscription access.', 'error'));
+    if (!partnerId) return res.redirect(backTo('Select a partner before assigning a subscription type.', 'error'));
     try {
-      const result = await assignPartnerSubscription({ partnerId, planId, adminId: admin.id });
-      await logAdminAction({ adminId: admin.id, action: planId ? 'PARTNER_SUBSCRIPTION_ASSIGNED' : 'PARTNER_SUBSCRIPTION_REMOVED',
-        targetType: 'Partner', targetId: partnerId, metadata: { planId, changed: result.changed, chargedKobo: result.amountKobo.toString() } });
-      const message = !result.changed
-        ? 'This partner already has the selected subscription type.'
-        : planId
-          ? `${result.planName} assigned to ${result.partnerName}. One-time fee ₦${koboToNaira(result.amountKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })} was charged from the partner wallet.`
-          : `Subscription access removed from ${result.partnerName}. No wallet refund was made.`;
-      return res.redirect(backTo(message, 'success'));
+      if (!planId) {
+        await clearPartnerSubscriptionAssignment(partnerId);
+        await logAdminAction({ adminId: admin.id, action: 'PARTNER_SUBSCRIPTION_ASSIGNMENT_CLEARED', targetType: 'Partner', targetId: partnerId, metadata: { by: admin.id } });
+        return res.redirect(backTo('Subscription assignment cleared. This partner is back on the standard wallet-funding model.', 'success'));
+      }
+      const checkout = await createPartnerSubscriptionCheckout(partnerId, planId);
+      await notifyPartnerSafely({ partnerId, type: 'SYSTEM', title: 'Subscription plan assigned',
+        body: `${checkout.plan_name ?? 'Your subscription plan'} was assigned by an administrator. Open Partner Portal → Subscriptions to view the exact KatPay transfer details.`,
+        data: { reference: checkout.reference, route: '/partner-dashboard?view=subscriptions' }, dedupeKey: `partner-subscription-assigned:${checkout.reference}` });
+      await logAdminAction({ adminId: admin.id, action: 'PARTNER_SUBSCRIPTION_PLAN_ASSIGNED', targetType: 'Partner', targetId: partnerId,
+        metadata: { planId, paymentReference: checkout.reference, amount: checkout.amount } });
+      return res.redirect(backTo(`Subscription plan assigned. The partner can pay the exact ₦${checkout.amount.toLocaleString('en-NG', { minimumFractionDigits: 2 })} KatPay amount from their portal; the plan activates after payment confirmation.`, 'success'));
     } catch (error) {
-      const message = error instanceof ApiError ? error.message : 'Could not update this partner subscription.';
+      const message = error instanceof ApiError ? error.message : 'Could not assign this subscription type.';
       console.error('[partner-lookup] subscription assignment failed:', error);
       return res.redirect(backTo(message, 'error'));
     }
@@ -301,6 +305,7 @@ async function findPartner(q: string) {
       apiAccessManualOverride: true,
       subscriptionPlanId: true,
       subscriptionActivatedAt: true,
+      pendingSubscriptionPlanId: true,
       subscriptionPlan: { select: { id: true, code: true, name: true, priceKobo: true, isActive: true } },
       lastPortalLoginAt: true,
       createdAt: true
@@ -510,14 +515,14 @@ function renderPage(params: {
   const subscriptionHtml = partner && canFinance(admin)
     ? `<div class="card">
       <h2>Partner subscription</h2>
-      <p class="hint">${partner.subscriptionPlan ? `Current type <b>${escape(partner.subscriptionPlan.name)}</b> (${escape(partner.subscriptionPlan.code)})${partner.subscriptionActivatedAt ? ` · assigned ${partner.subscriptionActivatedAt.toLocaleDateString('en-NG')}` : ''}` : 'No subscription type assigned.'} Each type is charged once from this partner wallet when assigned. There are no monthly or annual renewal charges.</p>
-      <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assigning a different type charges its one-time fee from the partner wallet. Continue?' : 'Removing this type stops its discounts. The earlier one-time charge is not refunded. Continue?')">
+      <p class="hint">${partner.subscriptionPlan ? `Active type <b>${escape(partner.subscriptionPlan.name)}</b> (${escape(partner.subscriptionPlan.code)})${partner.subscriptionActivatedAt ? ` · activated ${partner.subscriptionActivatedAt.toLocaleDateString('en-NG')}` : ''}` : 'No active subscription type; standard wallet funding remains in effect.'}${partner.pendingSubscriptionPlanId ? ` · Payment pending for the admin-assigned plan.` : ''}</p>
+      <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assign this plan and create its exact KatPay payment for the partner? It activates after payment confirmation.' : 'Clear this partner subscription and return them to standard wallet funding?')">
         <input type="hidden" name="partner_id" value="${escape(partner.id)}"><input type="hidden" name="q" value="${escape(q)}">
         <select name="subscription_plan_id" aria-label="Partner subscription type">
-          <option value="">No subscription</option>
-          ${subscriptionPlans.map((plan) => `<option value="${escape(plan.id)}" ${partner.subscriptionPlanId === plan.id ? 'selected' : ''} ${!plan.isActive && partner.subscriptionPlanId !== plan.id ? 'disabled' : ''}>${escape(plan.name)} · ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })}${plan.isActive ? '' : ' · inactive'}</option>`).join('')}
-        </select><button type="submit">Save partner subscription</button>
-        <a class="link" href="/admin/partner-subscriptions">Manage types and discounts &rarr;</a>
+          <option value="">Standard wallet funding (no subscription)</option>
+          ${subscriptionPlans.map((plan) => `<option value="${escape(plan.id)}" ${partner.subscriptionPlanId === plan.id || partner.pendingSubscriptionPlanId === plan.id ? 'selected' : ''} ${!plan.isActive && partner.subscriptionPlanId !== plan.id && partner.pendingSubscriptionPlanId !== plan.id ? 'disabled' : ''}>${escape(plan.name)} · KatPay ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })}${plan.isActive ? '' : ' · inactive'}</option>`).join('')}
+        </select><button type="submit">Assign plan to partner</button>
+        <a class="link" href="/admin/partner-subscriptions">Manage subscription types and service prices &rarr;</a>
       </form>
     </div>`
     : '';

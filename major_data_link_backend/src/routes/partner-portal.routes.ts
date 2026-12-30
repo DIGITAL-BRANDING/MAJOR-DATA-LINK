@@ -34,6 +34,8 @@ import { PartnerWebhookDeliveryStatus, Prisma, TransactionStatus, TransactionTyp
 import { listPartnerEnterprisePrices } from '../services/partner-enterprise-catalog.service.js';
 import { getPartnerAccessSummary } from '../services/partner-access.service.js';
 import { createEnterpriseOfferCode, ensurePartnerEnterpriseOfferCode } from '../services/partner-enterprise-profile.service.js';
+import { getPartnerSubscriptionOverview, getPartnerSubscriptionPaymentStatus } from '../services/partner-subscription.service.js';
+import { PARTNER_SUBSCRIPTION_CATEGORY_LABELS } from '../services/partner-subscription-rules.js';
 
 /**
  * Self-service partner portal - a normal email+password login for the
@@ -476,6 +478,31 @@ partnerPortalRoutes.post('/wallet/fund/verify', requirePartnerSession, async (re
     message: result.status === 'success' ? 'Partner wallet funded' : `Payment ${result.status}`,
     data: partnerFundingResponse(await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } }))
   });
+});
+
+partnerPortalRoutes.get('/subscriptions', requirePartnerSession, async (req, res) => {
+  const result = await getPartnerSubscriptionOverview(req.partner!.id);
+  const serializePlan = (plan: NonNullable<typeof result.current>) => ({
+    id: plan.id, code: plan.code, name: plan.name, description: plan.description,
+    price: koboToNaira(plan.priceKobo), is_active: plan.isActive,
+    service_rules: plan.serviceRules.map((rule) => ({
+      category: rule.category, label: PARTNER_SUBSCRIPTION_CATEGORY_LABELS[rule.category], enabled: rule.isEnabled,
+      fixed_price: rule.unitPriceKobo === null ? null : koboToNaira(rule.unitPriceKobo),
+      discount_percent: rule.discountBasisPoints / 100
+    }))
+  });
+  res.json({ status: true, data: {
+    current: result.current ? serializePlan(result.current) : null,
+    assigned: result.assigned ? serializePlan(result.assigned) : null,
+    checkout: result.checkout
+  } });
+});
+
+partnerPortalRoutes.get('/subscriptions/checkout/:reference', requirePartnerSession, async (req, res) => {
+  const reference = z.string().trim().min(1).max(100).parse(req.params.reference);
+  const result = await getPartnerSubscriptionPaymentStatus(req.partner!.id, reference);
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: true, data: result });
 });
 
 partnerPortalRoutes.get('/webhook', requirePartnerSession, async (req, res) => {

@@ -40,7 +40,7 @@ import { isProviderEnabled } from './provider-settings.service.js';
 import { getVerificationFallbackOrder } from './provider-settings.service.js';
 import { notifyUser } from './notification.service.js';
 import { enqueueUserNotificationDelivery } from './notification-delivery.service.js';
-import { discountPartnerServicePrice, getPartnerSubscriptionDiscounts } from './partner-service-pricing.service.js';
+import { getPartnerSubscriptionPricingRules, partnerSubscriptionPrice } from './partner-service-pricing.service.js';
 
 const VERIFICATION_REPLAY_GRACE_MS = 120_000;
 const STALE_VERIFICATION_LOOKUP_MS = 5 * 60_000;
@@ -424,19 +424,17 @@ export async function listVerificationPrices() {
  */
 export async function listVerificationPricesForPartner(partnerId?: string) {
   const rows = await Promise.all(SERVICE_KEYS.map((key) => getOrCreateVerificationPricingRow(key)));
-  const [overrides, discounts] = partnerId
+  const [overrides, rules] = partnerId
     ? await Promise.all([
         prisma.partnerServicePrice.findMany({ where: { partnerId }, select: { service: true, priceKobo: true } }),
-        getPartnerSubscriptionDiscounts(partnerId)
+        getPartnerSubscriptionPricingRules(partnerId)
       ])
-    : [[], new Map<string, number>()];
+    : [[], new Map()];
   const partnerPrices = new Map(overrides.map((row) => [row.service, row.priceKobo]));
-  return rows.filter((row) => row.service !== 'IPE_CLEARANCE').map((row) => ({
-    service: row.service,
-    label: row.label,
-    unitPrice: koboToNaira(discountPartnerServicePrice(partnerPrices.get(row.service) ?? row.partnerSellingPriceKobo ?? row.sellingPriceKobo ?? row.providerCostKobo, discounts.get(row.service) ?? 0)),
-    isActive: row.isActive
-  }));
+  return rows.filter((row) => row.service !== 'IPE_CLEARANCE').map((row) => {
+    const price = partnerSubscriptionPrice(row.service, koboToNaira(partnerPrices.get(row.service) ?? row.partnerSellingPriceKobo ?? row.sellingPriceKobo ?? row.providerCostKobo), rules);
+    return { service: row.service, label: row.label, unitPrice: price.unitPrice, isActive: row.isActive && price.isActive };
+  });
 }
 
 /** Admin-facing listing, merged into the same /api/admin/service-prices endpoint as result pins. */

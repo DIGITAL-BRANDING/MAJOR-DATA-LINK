@@ -85,7 +85,7 @@ enum TransactionType {
   WITHDRAWAL
   REFERRAL_COMMISSION
   MANUAL_ADJUSTMENT
-  /// One-time fee charged when an admin assigns a partner subscription plan.
+  /// One-time KatPay charge for an admin-assigned partner subscription plan.
   PARTNER_SUBSCRIPTION
   COUPON_REDEMPTION
   NIN_VERIFICATION
@@ -127,6 +127,19 @@ enum TransactionType {
   /// wallet.service.ts. Pure revenue in Company Wallet's profit reporting:
   /// costKobo is always 0 here, since there's no upstream cost for it.
   WALLET_FUNDING_FEE
+}
+
+enum PartnerSubscriptionServiceCategory {
+  NIN_SLIPS
+  BVN_SLIPS
+  IPE
+  VALIDATION
+  PERSONALIZATION
+  NIN_MODIFICATION
+  BVN_MODIFICATION_BANKS
+  AGENCY_BVN_MODIFICATION
+  AIRTIME
+  DATA
 }
 
 enum AdminRole {
@@ -306,6 +319,7 @@ model Partner {
   /// Admin-assigned subscription pricing tier. It has no renewal date.
   subscriptionPlanId String?
   subscriptionActivatedAt DateTime?
+  pendingSubscriptionPlanId String?
   /// Admin-granted API access bypasses funding-size thresholds, but does not
   /// approve a pending/rejected partner or add funds to their wallet.
   apiAccessManualOverride Boolean @default(false)
@@ -357,6 +371,7 @@ model Partner {
   refreshTokens     PartnerRefreshToken[]
   notifications     PartnerNotification[]
   subscriptionPlan PartnerSubscriptionPlan? @relation(fields: [subscriptionPlanId], references: [id], onDelete: SetNull)
+  pendingSubscriptionPlan PartnerSubscriptionPlan? @relation("PendingPartnerSubscriptionPlan", fields: [pendingSubscriptionPlanId], references: [id], onDelete: SetNull)
 
   @@index([status])
   @@index([subscriptionPlanId])
@@ -436,24 +451,27 @@ model PartnerSubscriptionPlan {
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
   partners     Partner[]
-  discounts    PartnerSubscriptionDiscount[]
+  pendingPartners Partner[] @relation("PendingPartnerSubscriptionPlan")
+  serviceRules PartnerSubscriptionServiceRule[]
 
   @@index([isActive, name])
 }
 
-/// Per-service discount for a subscription type, in basis points
-/// (100 = 1%, 10000 = 100%). Missing rows mean no discount.
-model PartnerSubscriptionDiscount {
+/// A plan's service-group availability and price rule. Identity groups use a
+/// fixed per-request price; airtime and data use a percent discount.
+model PartnerSubscriptionServiceRule {
   id                  String   @id @default(uuid())
   planId              String
-  service             String
-  discountBasisPoints Int
+  category            PartnerSubscriptionServiceCategory
+  isEnabled           Boolean  @default(false)
+  unitPriceKobo       BigInt?
+  discountBasisPoints Int      @default(0)
   createdAt           DateTime @default(now())
   updatedAt           DateTime @updatedAt
   plan                PartnerSubscriptionPlan @relation(fields: [planId], references: [id], onDelete: Cascade)
 
-  @@unique([planId, service])
-  @@index([service])
+  @@unique([planId, category])
+  @@index([category, isEnabled])
 }
 
 /// Append-only ledger for commercial API usage. It mirrors the safety

@@ -1,16 +1,38 @@
-import { Prisma, TransactionStatus, TransactionType } from '@prisma/client';
+import { PartnerSubscriptionServiceCategory, Prisma, TransactionStatus, TransactionType } from '@prisma/client';
 import { nanoid } from 'nanoid';
-import { nairaToKobo } from '../lib/money.js';
+import { koboToNaira, nairaToKobo } from '../lib/money.js';
 import { ApiError } from '../middleware/error.js';
 import { prisma } from '../lib/prisma.js';
+import { katpayService } from './katpay.service.js';
+import { PARTNER_SUBSCRIPTION_CATEGORIES, isPartnerSubscriptionPercentCategory } from './partner-subscription-rules.js';
 
-export type PartnerSubscriptionDiscountInput = { service: string; discountBasisPoints: number };
+export type PartnerSubscriptionServiceRuleInput = {
+  category: PartnerSubscriptionServiceCategory;
+  isEnabled: boolean;
+  unitPriceNaira?: number;
+  discountPercent?: number;
+};
+
+const PLAN_INCLUDE = { serviceRules: { orderBy: { category: 'asc' as const } }, _count: { select: { partners: true } } };
 
 export async function listPartnerSubscriptionPlans() {
-  return prisma.partnerSubscriptionPlan.findMany({
-    orderBy: [{ isActive: 'desc' }, { name: 'asc' }],
-    include: { discounts: { orderBy: { service: 'asc' } }, _count: { select: { partners: true } } }
-  });
+  return prisma.partnerSubscriptionPlan.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }], include: PLAN_INCLUDE });
+}
+
+export async function getPartnerSubscriptionOverview(partnerId: string) {
+  const partner = await prisma.partner.findUnique({ where: { id: partnerId }, select: {
+    subscriptionPlan: { include: { serviceRules: { orderBy: { category: 'asc' } } } },
+    pendingSubscriptionPlan: { include: { serviceRules: { orderBy: { category: 'asc' } } } }
+  } });
+  let checkout: ReturnType<typeof subscriptionCheckoutPayload> | null = null;
+  if (partner?.pendingSubscriptionPlan) {
+    const payment = await prisma.partnerTransaction.findFirst({ where: { partnerId, type: TransactionType.PARTNER_SUBSCRIPTION, status: TransactionStatus.PENDING }, orderBy: { createdAt: 'desc' } });
+    if (payment) {
+      const metadata = (payment.metadata as Record<string, unknown> | null) ?? {};
+      if (metadata.plan_id === partner.pendingSubscriptionPlan.id) checkout = subscriptionCheckoutPayload(payment, metadata);
+    }
+  }
+  return { current: partner?.subscriptionPlan ?? null, assigned: partner?.pendingSubscriptionPlan ?? null, checkout };
 }
 
 export async function savePartnerSubscriptionPlan(input: {
@@ -20,7 +42,7 @@ export async function savePartnerSubscriptionPlan(input: {
   description?: string;
   priceNaira: number;
   isActive: boolean;
-  discounts: PartnerSubscriptionDiscountInput[];
+  serviceRules: PartnerSubscriptionServiceRuleInput[];
 }) {
   const code = input.code.trim().toUpperCase();
   const name = input.name.trim();
@@ -30,67 +52,224 @@ export async function savePartnerSubscriptionPlan(input: {
   if (!Number.isFinite(input.priceNaira) || input.priceNaira < 0 || input.priceNaira > 10_000_000) {
     throw new ApiError(400, 'Enter a valid one-time subscription price.', 'INVALID_SUBSCRIPTION_PRICE');
   }
-  const seen = new Set<string>();
-  for (const item of input.discounts) {
-    if (!/^[A-Za-z0-9_:-]{1,120}$/.test(item.service) || !Number.isInteger(item.discountBasisPoints) ||
-        item.discountBasisPoints < 0 || item.discountBasisPoints > 10_000 || seen.has(item.service)) {
-      throw new ApiError(400, 'One or more service discounts are invalid.', 'INVALID_SUBSCRIPTION_DISCOUNT');
+  const seen = new Set<PartnerSubscriptionServiceCategory>();
+  for (const rule of input.serviceRules) {
+    if (!PARTNER_SUBSCRIPTION_CATEGORIES.includes(rule.category) || seen.has(rule.category)) {
+      throw new ApiError(400, 'One or more subscription service categories are invalid.', 'INVALID_SUBSCRIPTION_RULE');
     }
-    seen.add(item.service);
+    seen.add(rule.category);
+    if (isPartnerSubscriptionPercentCategory(rule.category)) {
+      if (!Number.isFinite(rule.discountPercent ?? 0) || (rule.discountPercent ?? 0) < 0 || (rule.discountPercent ?? 0) > 100) {
+        throw new ApiError(400, 'Airtime and data discounts must be between 0 and 100 percent.', 'INVALID_SUBSCRIPTION_DISCOUNT');
+      }
+    } else if (rule.isEnabled && (!Number.isFinite(rule.unitPriceNaira) || (rule.unitPriceNaira ?? -1) < 0 || (rule.unitPriceNaira ?? 10_000_001) > 10_000_000)) {
+      throw new ApiError(400, 'Enter a valid fixed price for every enabled service category.', 'INVALID_SUBSCRIPTION_SERVICE_PRICE');
+    }
   }
+  if (seen.size !== PARTNER_SUBSCRIPTION_CATEGORIES.length) {
+    throw new ApiError(400, 'Every subscription service category needs an availability setting.', 'INCOMPLETE_SUBSCRIPTION_RULES');
+  }
+
   return prisma.$transaction(async (tx) => {
     const plan = await tx.partnerSubscriptionPlan.upsert({
-      where: { ...(input.id ? { id: input.id } : { code }) },
+      where: input.id ? { id: input.id } : { code },
       create: { code, name, description: input.description?.trim() || null, priceKobo: nairaToKobo(input.priceNaira), isActive: input.isActive },
       update: { code, name, description: input.description?.trim() || null, priceKobo: nairaToKobo(input.priceNaira), isActive: input.isActive }
     });
-    await tx.partnerSubscriptionDiscount.deleteMany({ where: { planId: plan.id } });
-    const discounts = input.discounts.filter((item) => item.discountBasisPoints > 0);
-    if (discounts.length) {
-      await tx.partnerSubscriptionDiscount.createMany({ data: discounts.map((item) => ({
-        planId: plan.id, service: item.service, discountBasisPoints: item.discountBasisPoints
-      })) });
-    }
+    await tx.partnerSubscriptionServiceRule.deleteMany({ where: { planId: plan.id } });
+    await tx.partnerSubscriptionServiceRule.createMany({ data: input.serviceRules.map((rule) => ({
+      planId: plan.id,
+      category: rule.category,
+      isEnabled: rule.isEnabled,
+      unitPriceKobo: rule.isEnabled && !isPartnerSubscriptionPercentCategory(rule.category) ? nairaToKobo(rule.unitPriceNaira ?? 0) : null,
+      discountBasisPoints: rule.isEnabled && isPartnerSubscriptionPercentCategory(rule.category) ? Math.round((rule.discountPercent ?? 0) * 100) : 0
+    })) });
     return plan;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable });
 }
 
-export async function assignPartnerSubscription(input: { partnerId: string; planId: string | null; adminId: string }) {
-  return prisma.$transaction(async (tx) => {
-    const partner = await tx.partner.findUnique({ where: { id: input.partnerId }, select: {
-      id: true, businessName: true, walletBalanceKobo: true, subscriptionPlanId: true
-    } });
-    if (!partner) throw new ApiError(404, 'Partner account was not found.', 'PARTNER_NOT_FOUND');
-    if (partner.subscriptionPlanId === input.planId) {
-      return { changed: false, partnerName: partner.businessName, planName: null, amountKobo: 0n, balanceAfterKobo: partner.walletBalanceKobo };
+export async function createPartnerSubscriptionCheckout(partnerId: string, planId: string) {
+  const [partner, plan] = await Promise.all([
+    prisma.partner.findUnique({ where: { id: partnerId }, select: { id: true, businessName: true, email: true, phone: true, status: true, subscriptionPlanId: true, pendingSubscriptionPlanId: true, walletBalanceKobo: true } }),
+    prisma.partnerSubscriptionPlan.findUnique({ where: { id: planId }, include: { serviceRules: { where: { isEnabled: true } } } })
+  ]);
+  if (!partner || partner.status !== 'ACTIVE') throw new ApiError(403, 'An active partner account is required to subscribe.', 'PARTNER_NOT_ACTIVE');
+  if (!plan || !plan.isActive) throw new ApiError(404, 'This subscription type is unavailable.', 'SUBSCRIPTION_PLAN_NOT_FOUND');
+  if (partner.subscriptionPlanId === plan.id) throw new ApiError(409, 'This subscription type is already active on this partner.', 'SUBSCRIPTION_ALREADY_ACTIVE');
+  if (!plan.serviceRules.length) throw new ApiError(422, 'This subscription type has no enabled services yet.', 'SUBSCRIPTION_HAS_NO_SERVICES');
+  if (plan.priceKobo <= 0n) throw new ApiError(422, 'This subscription type has no payable KatPay amount configured.', 'SUBSCRIPTION_PRICE_REQUIRED');
+
+  const pending = await prisma.partnerTransaction.findFirst({ where: { partnerId, type: TransactionType.PARTNER_SUBSCRIPTION, status: TransactionStatus.PENDING }, orderBy: { createdAt: 'desc' } });
+  if (pending) {
+    const metadata = (pending.metadata as Record<string, unknown> | null) ?? {};
+    const expiry = typeof metadata.expires_at === 'string' ? Date.parse(metadata.expires_at) : Number.NaN;
+    if (Number.isFinite(expiry) && expiry <= Date.now()) {
+      await markPartnerSubscriptionPaymentFailed(pending.reference, 'KatPay payment account expired.');
+    } else if (typeof metadata.provider_reference === 'string') {
+      if (metadata.plan_id === plan.id) {
+        if (partner.pendingSubscriptionPlanId !== plan.id) await prisma.partner.update({ where: { id: partnerId }, data: { pendingSubscriptionPlanId: plan.id } });
+        return subscriptionCheckoutPayload(pending, metadata);
+      }
+      throw new ApiError(409, 'Finish or allow the current subscription payment to expire before choosing another type.', 'SUBSCRIPTION_CHECKOUT_PENDING');
     }
-    if (!input.planId) {
-      await tx.partner.update({ where: { id: partner.id }, data: { subscriptionPlanId: null, subscriptionActivatedAt: null } });
-      return { changed: true, partnerName: partner.businessName, planName: null, amountKobo: 0n, balanceAfterKobo: partner.walletBalanceKobo };
-    }
-    const plan = await tx.partnerSubscriptionPlan.findUnique({ where: { id: input.planId } });
-    if (!plan || !plan.isActive) throw new ApiError(400, 'Choose an active subscription type.', 'SUBSCRIPTION_PLAN_INACTIVE');
-    if (partner.walletBalanceKobo < plan.priceKobo) {
-      throw new ApiError(400, 'The partner wallet does not have enough balance for this one-time subscription price.', 'INSUFFICIENT_BALANCE');
-    }
-    const after = partner.walletBalanceKobo - plan.priceKobo;
-    await tx.partner.update({ where: { id: partner.id }, data: {
-      walletBalanceKobo: after, subscriptionPlanId: plan.id, subscriptionActivatedAt: new Date()
-    } });
-    const reference = `MDL-SUB-${Date.now()}-${nanoid(7).toUpperCase()}`;
-    await tx.partnerTransaction.create({ data: {
-      partnerId: partner.id,
+  }
+
+  const reference = `MDL-SUB-${Date.now()}-${nanoid(8).toUpperCase()}`;
+  const payment = await katpayService.createTransferPayment({
+    amount: koboToNaira(plan.priceKobo), customerName: partner.businessName, customerEmail: partner.email,
+    customerPhone: partner.phone ?? undefined, merchantReference: reference, description: `Partner subscription: ${plan.name}`,
+    expiresInMinutes: 30, metadata: { partner_id: partner.id, plan_id: plan.id, plan_code: plan.code }
+  });
+  const expectedKobo = plan.priceKobo;
+  const providerAmountKobo = Number.isFinite(payment.amount) ? nairaToKobo(payment.amount) : null;
+  const amountMismatch = providerAmountKobo === null || providerAmountKobo !== expectedKobo;
+  const transaction = await prisma.$transaction(async (tx) => {
+    const row = await tx.partnerTransaction.create({ data: {
+      partnerId,
       type: TransactionType.PARTNER_SUBSCRIPTION,
-      status: TransactionStatus.SUCCESS,
-      amountKobo: plan.priceKobo,
+      status: TransactionStatus.PENDING,
+      amountKobo: expectedKobo,
       balanceBeforeKobo: partner.walletBalanceKobo,
-      balanceAfterKobo: after,
-      provider: 'admin',
+      balanceAfterKobo: partner.walletBalanceKobo,
+      provider: 'katpay',
+      providerRef: payment.uuid,
       reference,
-      idempotencyKey: `partner-subscription:${nanoid(18)}`,
-      description: `One-time partner subscription: ${plan.name}`,
-      metadata: { service: 'PARTNER_SUBSCRIPTION', plan_id: plan.id, plan_code: plan.code, plan_name: plan.name, admin_id: input.adminId } as Prisma.InputJsonValue
+      idempotencyKey: `partner-subscription:${reference}`,
+      description: `Partner subscription payment: ${plan.name}`,
+      metadata: {
+        service: 'PARTNER_SUBSCRIPTION', plan_id: plan.id, plan_code: plan.code, plan_name: plan.name,
+        provider_reference: payment.uuid, account_number: payment.payment_account.account_number,
+        account_name: payment.payment_account.account_name, bank_name: payment.payment_account.bank_name,
+        expires_at: payment.expires_at, checkout_url: payment.checkout_url,
+        ...(amountMismatch ? { payment_review: 'KatPay returned a missing or different amount than the configured subscription fee.', provider_amount: payment.amount ?? null } : {})
+      } as Prisma.InputJsonValue
     } });
-    return { changed: true, partnerName: partner.businessName, planName: plan.name, amountKobo: plan.priceKobo, balanceAfterKobo: after };
+    await tx.partner.update({ where: { id: partnerId }, data: { pendingSubscriptionPlanId: plan.id } });
+    return row;
   }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 15_000 });
+  return subscriptionCheckoutPayload(transaction, transaction.metadata as Record<string, unknown>);
+}
+
+export async function clearPartnerSubscriptionAssignment(partnerId: string) {
+  const pending = await prisma.partnerTransaction.findFirst({ where: { partnerId, type: TransactionType.PARTNER_SUBSCRIPTION, status: TransactionStatus.PENDING }, orderBy: { createdAt: 'desc' } });
+  if (pending) {
+    const metadata = (pending.metadata as Record<string, unknown> | null) ?? {};
+    const providerReference = typeof metadata.provider_reference === 'string' ? metadata.provider_reference : pending.providerRef;
+    if (!providerReference) throw new ApiError(409, 'The pending KatPay payment needs reconciliation before removing this subscription assignment.', 'SUBSCRIPTION_PAYMENT_REVIEW');
+    const payment = await katpayService.getTransferPaymentStatus(providerReference);
+    if (payment.status === 'success' || payment.status === 'completed') await completePartnerSubscriptionPayment(pending.reference, payment);
+    else if (payment.status === 'failed' || payment.status === 'expired') await markPartnerSubscriptionPaymentFailed(pending.reference, `KatPay payment ${payment.status}.`);
+    else throw new ApiError(409, 'The assigned KatPay transfer is still open. Wait for it to finish or expire before clearing this subscription.', 'SUBSCRIPTION_CHECKOUT_PENDING');
+  }
+  return prisma.partner.update({ where: { id: partnerId }, data: { subscriptionPlanId: null, pendingSubscriptionPlanId: null, subscriptionActivatedAt: null } });
+}
+
+function subscriptionCheckoutPayload(transaction: { reference: string; amountKobo: bigint }, metadata: Record<string, unknown>) {
+  return {
+    reference: transaction.reference,
+    plan_name: typeof metadata.plan_name === 'string' ? metadata.plan_name : null,
+    amount: koboToNaira(transaction.amountKobo),
+    account_number: typeof metadata.account_number === 'string' ? metadata.account_number : null,
+    account_name: typeof metadata.account_name === 'string' ? metadata.account_name : null,
+    bank_name: typeof metadata.bank_name === 'string' ? metadata.bank_name : null,
+    expires_at: typeof metadata.expires_at === 'string' ? metadata.expires_at : null,
+    checkout_url: typeof metadata.checkout_url === 'string' ? metadata.checkout_url : null,
+    status: typeof metadata.payment_review === 'string' ? 'review' : 'pending',
+    message: typeof metadata.payment_review === 'string' ? metadata.payment_review : null
+  };
+}
+
+type VerifiedKatpaySubscriptionPayment = { status: string; amount?: number; currency?: string };
+
+export async function completePartnerSubscriptionPayment(reference: string, payment: VerifiedKatpaySubscriptionPayment) {
+  const transaction = await prisma.partnerTransaction.findUnique({ where: { reference } });
+  if (!transaction || transaction.type !== TransactionType.PARTNER_SUBSCRIPTION || transaction.provider !== 'katpay') {
+    throw new ApiError(404, 'Partner subscription payment was not found.', 'SUBSCRIPTION_PAYMENT_NOT_FOUND');
+  }
+  if (transaction.status === TransactionStatus.SUCCESS) return transaction;
+  if (transaction.status !== TransactionStatus.PENDING) return transaction;
+  const metadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  const providerAmountKobo = Number.isFinite(payment.amount) ? nairaToKobo(payment.amount!) : null;
+  const amountMismatch = providerAmountKobo === null || providerAmountKobo !== transaction.amountKobo;
+  const currencyMismatch = !payment.currency || payment.currency.toUpperCase() !== 'NGN';
+  const planId = typeof metadata.plan_id === 'string' ? metadata.plan_id : '';
+  const plan = planId ? await prisma.partnerSubscriptionPlan.findUnique({ where: { id: planId } }) : null;
+  const assignedPartner = await prisma.partner.findUnique({ where: { id: transaction.partnerId }, select: { pendingSubscriptionPlanId: true } });
+  const assignmentMismatch = assignedPartner?.pendingSubscriptionPlanId !== planId;
+  if (amountMismatch || currencyMismatch || !plan || assignmentMismatch) {
+    await prisma.partnerTransaction.updateMany({ where: { id: transaction.id, status: TransactionStatus.PENDING }, data: { metadata: {
+      ...metadata,
+      payment_review: providerAmountKobo === null ? 'KatPay did not return the confirmed payment amount.' : amountMismatch ? 'KatPay confirmed a payment for a different amount.' : currencyMismatch ? 'KatPay returned an unexpected currency.' : !plan ? 'The selected subscription type no longer exists.' : 'An administrator changed this partner subscription assignment before payment completed.',
+      provider_amount_kobo: providerAmountKobo?.toString() ?? null,
+      provider_currency: payment.currency ?? null
+    } as Prisma.InputJsonValue } });
+    return prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
+  }
+
+  const finalized = await prisma.$transaction(async (tx) => {
+    const current = await tx.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
+    if (current.status === TransactionStatus.SUCCESS) return current;
+    if (current.status !== TransactionStatus.PENDING) return current;
+    const partner = await tx.partner.findUniqueOrThrow({ where: { id: current.partnerId }, select: { id: true, walletBalanceKobo: true, pendingSubscriptionPlanId: true } });
+    if (partner.pendingSubscriptionPlanId !== plan.id) return current;
+    const claim = await tx.partnerTransaction.updateMany({ where: { id: current.id, status: TransactionStatus.PENDING }, data: {
+      status: TransactionStatus.SUCCESS,
+      balanceBeforeKobo: partner.walletBalanceKobo,
+      balanceAfterKobo: partner.walletBalanceKobo,
+      providerRef: typeof metadata.provider_reference === 'string' ? metadata.provider_reference : current.providerRef,
+      metadata: { ...metadata, paid_at: new Date().toISOString(), payment_review: null } as Prisma.InputJsonValue
+    } });
+    if (!claim.count) return tx.partnerTransaction.findUniqueOrThrow({ where: { id: current.id } });
+    await tx.partner.update({ where: { id: partner.id }, data: { subscriptionPlanId: plan.id, pendingSubscriptionPlanId: null, subscriptionActivatedAt: new Date() } });
+    return tx.partnerTransaction.findUniqueOrThrow({ where: { id: current.id } });
+  }, { isolationLevel: Prisma.TransactionIsolationLevel.Serializable, maxWait: 10_000, timeout: 15_000 });
+  if (finalized.status === TransactionStatus.SUCCESS) {
+    void import('./partner-webhook.service.js').then(({ enqueuePartnerTransactionWebhook, deliverDuePartnerWebhooks }) =>
+      enqueuePartnerTransactionWebhook(finalized).then(() => deliverDuePartnerWebhooks(1))
+    ).catch((error) => console.error('[partner-subscription] could not notify partner about payment', finalized.reference, error));
+  }
+  return finalized;
+}
+
+export async function markPartnerSubscriptionPaymentFailed(reference: string, reason: string) {
+  const transaction = await prisma.partnerTransaction.findUnique({ where: { reference } });
+  if (!transaction || transaction.type !== TransactionType.PARTNER_SUBSCRIPTION || transaction.provider !== 'katpay') {
+    throw new ApiError(404, 'Partner subscription payment was not found.', 'SUBSCRIPTION_PAYMENT_NOT_FOUND');
+  }
+  if (transaction.status !== TransactionStatus.PENDING) return transaction;
+  const metadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  const changed = await prisma.partnerTransaction.updateMany({ where: { id: transaction.id, status: TransactionStatus.PENDING }, data: {
+    status: TransactionStatus.FAILED,
+    metadata: { ...metadata, failure_reason: reason, failed_at: new Date().toISOString() } as Prisma.InputJsonValue
+  } });
+  if (changed.count) {
+    const planId = typeof metadata.plan_id === 'string' ? metadata.plan_id : null;
+    if (planId) await prisma.partner.updateMany({ where: { id: transaction.partnerId, pendingSubscriptionPlanId: planId }, data: { pendingSubscriptionPlanId: null } });
+  }
+  if (!changed.count) return prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
+  return prisma.partnerTransaction.findUniqueOrThrow({ where: { id: transaction.id } });
+}
+
+export async function getPartnerSubscriptionPaymentStatus(partnerId: string, reference: string) {
+  const transaction = await prisma.partnerTransaction.findFirst({ where: { partnerId, reference, type: TransactionType.PARTNER_SUBSCRIPTION, provider: 'katpay' } });
+  if (!transaction) throw new ApiError(404, 'Partner subscription payment was not found.', 'SUBSCRIPTION_PAYMENT_NOT_FOUND');
+  if (transaction.status === TransactionStatus.SUCCESS) return { status: 'success' as const, reference, planName: ((transaction.metadata as Record<string, unknown> | null)?.plan_name as string | undefined) ?? null };
+  if (transaction.status === TransactionStatus.FAILED) return { status: 'failed' as const, reference, message: ((transaction.metadata as Record<string, unknown> | null)?.failure_reason as string | undefined) ?? 'KatPay payment failed or expired.' };
+  const metadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  if (typeof metadata.payment_review === 'string') return { status: 'review' as const, reference, message: metadata.payment_review };
+  const providerReference = typeof metadata.provider_reference === 'string' ? metadata.provider_reference : transaction.providerRef;
+  if (!providerReference) return { status: 'review' as const, reference, message: 'Payment reference needs admin review.' };
+  const payment = await katpayService.getTransferPaymentStatus(providerReference);
+  if (payment.status === 'success' || payment.status === 'completed') {
+    const completed = await completePartnerSubscriptionPayment(reference, payment);
+    return completed.status === TransactionStatus.SUCCESS
+      ? { status: 'success' as const, reference, planName: typeof metadata.plan_name === 'string' ? metadata.plan_name : null }
+      : { status: 'review' as const, reference, message: ((completed.metadata as Record<string, unknown> | null)?.payment_review as string | undefined) ?? 'Payment needs admin review.' };
+  }
+  if (payment.status === 'failed' || payment.status === 'expired') {
+    const failed = await markPartnerSubscriptionPaymentFailed(reference, `KatPay payment ${payment.status}.`);
+    return { status: failed.status === TransactionStatus.FAILED ? 'failed' as const : 'pending' as const, reference,
+      ...(failed.status === TransactionStatus.FAILED ? { message: 'KatPay payment failed or expired.' } : {}) };
+  }
+  return { status: 'pending' as const, reference };
 }

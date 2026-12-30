@@ -9,7 +9,6 @@ import { ApiError } from '../middleware/error.js';
 import { debitWallet, refundWallet } from './wallet.service.js';
 import { debitPartnerWallet, reversePartnerPurchase } from './partner-wallet.service.js';
 import { resolvePartnerServicePrice } from './partner-service-pricing.service.js';
-import { discountPartnerServicePrice, getPartnerSubscriptionDiscounts } from './partner-service-pricing.service.js';
 
 export type ExamPinType = 'WAEC' | 'NECO' | 'NABTEB' | 'NBAIS';
 const DEFAULTS: Record<ExamPinType, { service: string; label: string; price: number }> = {
@@ -114,16 +113,16 @@ async function allocateStock(params: { examType: ExamPinType; quantity: number; 
 }
 
 export async function getPartnerResultPinPrices(partnerId: string) {
-  const discounts = await getPartnerSubscriptionDiscounts(partnerId);
   const rows = await Promise.all((Object.keys(DEFAULTS) as ExamPinType[]).map(async (examType) => {
     const pricing = await getOrCreateServicePricingRow(examType);
-    const partnerPrice = await prisma.partnerServicePrice.findUnique({ where: { partnerId_service: { partnerId, service: pricing.service } }, select: { priceKobo: true } });
     const partnerRate = pricing.partnerSellingPriceKobo;
-    const access = await prisma.partnerServiceAccess.findUnique({ where: { partnerId_service: { partnerId, service: pricing.service } }, select: { isEnabled: true } });
     const available = await prisma.resultPinInventory.count({ where: { examType, status: 'AVAILABLE' } });
     const sharedPrice = pricing.sellingPriceKobo ?? pricing.providerCostKobo;
-    const unitPrice = koboToNaira(discountPartnerServicePrice(partnerPrice?.priceKobo ?? partnerRate ?? sharedPrice, discounts.get(pricing.service) ?? 0));
-    return { exam_type: examType, service: pricing.service, label: pricing.label, unit_price: unitPrice, in_stock: available, is_active: access?.isEnabled !== false && pricing.isActive };
+    let unitPrice = koboToNaira(partnerRate ?? sharedPrice);
+    let isActive = pricing.isActive;
+    try { unitPrice = await resolvePartnerServicePrice(partnerId, pricing.service, unitPrice); }
+    catch (error) { if (error instanceof ApiError && error.code === 'PARTNER_SERVICE_DISABLED') isActive = false; else throw error; }
+    return { exam_type: examType, service: pricing.service, label: pricing.label, unit_price: unitPrice, in_stock: available, is_active: isActive };
   }));
   return rows;
 }

@@ -17,6 +17,7 @@ import { advanceSession } from '../services/whatsapp-session.service.js';
 import { partnerVerification } from '../services/partner-verification.service.js';
 import { checkIpeClearanceStatus, checkNinValidationStatus } from '../services/verification.service.js';
 import { applyResendEmailDeliveryEvent } from '../services/resend-email-delivery.service.js';
+import { completePartnerSubscriptionPayment, markPartnerSubscriptionPaymentFailed } from '../services/partner-subscription.service.js';
 
 function normalizeKatpayStatus(value: unknown): string | undefined {
   if (typeof value === 'string' || typeof value === 'number') return String(value).trim().toUpperCase();
@@ -539,10 +540,16 @@ webhookRoutes.post('/katpay', async (req, res) => {
           // Accept both 'success' and 'completed' - see the comment on
           // KatpayTransferPayment['status'] in katpay.service.ts for why.
           if (verified.status === 'success' || verified.status === 'completed') {
-            if (partnerFunding?.type === 'WALLET_FUNDING') await creditPartnerFundingByReference(reference);
-            else await creditWalletByReference(reference);
+            if (partnerFunding?.type === TransactionType.WALLET_FUNDING) await creditPartnerFundingByReference(reference);
+            else if (partnerFunding?.type === TransactionType.PARTNER_SUBSCRIPTION) await completePartnerSubscriptionPayment(reference, verified);
+            else if (pending) await creditWalletByReference(reference);
+            else console.warn('[katpay-webhook] verified payment reference did not match a pending transaction', reference);
           } else if (verified.status === 'failed' || verified.status === 'expired') {
-            await markFundingFailed(reference);
+            if (partnerFunding?.type === TransactionType.PARTNER_SUBSCRIPTION) {
+              await markPartnerSubscriptionPaymentFailed(reference, `KatPay payment ${verified.status}.`);
+            } else if (partnerFunding?.type === TransactionType.WALLET_FUNDING || pending) {
+              await markFundingFailed(reference);
+            }
           }
           // Any other in-between status (e.g. 'processing') - do nothing, a later
           // webhook delivery or the /fund/verify fallback will resolve it.

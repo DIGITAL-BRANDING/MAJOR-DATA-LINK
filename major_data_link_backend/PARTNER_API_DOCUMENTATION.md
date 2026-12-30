@@ -327,6 +327,18 @@ catalog ɗinsa ta `GET /pricing`; `GET /verification/prices` ya ci gaba da nuna
 farashin NIN/BVN kawai. API key ɗin da aka danganta da account shi ne ke tantance
 farashin da za a caje. Kalmar sirrin portal ta shiga dashboard ce kawai.
 
+**Subscription plans:** Subscription type ana ƙirƙirawa da kuma ware shi daga
+Admin → Partner Subscriptions / Partner Lookup. Partner ba ya iya zaɓar ko sauya
+Tier daga portal. Idan admin ya ware masa plan, Partner Portal zai nuna daidai
+KatPay amount da account ɗin biyan kuɗi; ana kunna sabon plan ne bayan an tabbatar
+da biyan ainihin adadin. Har sai an tabbatar, tsohon wallet-funding arrangement
+na partner ɗin yana nan. Plan ɗin da ya kunna yana iya saita fixed price ga NIN
+slips, BVN slips, IPE, validation, personalization, da modification groups;
+Airtime da Data suna amfani da percent discount. API ɗin yana cire service groups
+da admin ya kashe daga `GET /pricing`/`GET /verification/prices`, kuma yana
+ƙin kiran su da `PARTNER_SERVICE_DISABLED`. Biyan subscription yana waje da
+partner wallet kuma ba ya canza wallet balance.
+
 **Private enterprise offer code:** Bayan partner ya yi rajista, dashboard zai
 nuna masa code kamar `KTECH-ENT-AB12CD34EF`. Wannan code na gane offer ɗin da aka
 keɓe wa account ɗin, don haka partner ya san cewa farashin nasa ne kawai. Code ɗin

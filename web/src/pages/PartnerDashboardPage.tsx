@@ -421,7 +421,7 @@ export default function PartnerDashboardPage() {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const requestedView = searchParams.get('view') ?? 'overview';
-  const dashboardView = ['overview', 'onboarding', 'wallet', 'webhooks', 'activity', 'transactions', 'pricing'].includes(requestedView) ? requestedView : 'overview';
+  const dashboardView = ['overview', 'onboarding', 'wallet', 'subscriptions', 'webhooks', 'activity', 'transactions', 'pricing'].includes(requestedView) ? requestedView : 'overview';
   const showView = (...views: string[]) => views.includes(dashboardView);
   const [checkedSession, setCheckedSession] = useState(false);
   const [partner, setPartner] = useState<Partner | null>(null);
@@ -789,6 +789,8 @@ export default function PartnerDashboardPage() {
           />
         </section>}
 
+        {showView('subscriptions') && <PartnerSubscriptionsPanel />}
+
         {showView('webhooks') && <section id="webhooks" className="mt-6 scroll-mt-24">
           <WebhookCard webhook={webhook} onError={setError} onNotice={setNotice} onWebhook={setWebhook} />
         </section>}
@@ -1112,6 +1114,84 @@ function PartnerOnboardingCenter({
   );
 }
 
+type PartnerSubscriptionRule = { category: string; label: string; enabled: boolean; fixed_price: number | null; discount_percent: number };
+type PartnerSubscriptionPlan = { id: string; code: string; name: string; description: string | null; price: number; is_active: boolean; service_rules: PartnerSubscriptionRule[] };
+type SubscriptionCheckout = { amount: number; reference: string; account_number: string | null; account_name: string | null; bank_name: string | null; expires_at: string | null; checkout_url: string | null; status: 'pending' | 'review'; message?: string | null };
+type SubscriptionPaymentStatus = { status: 'pending' | 'success' | 'failed' | 'review'; reference: string; planName?: string | null; message?: string };
+
+function PartnerSubscriptionsPanel() {
+  const { t } = useTranslation();
+  const [current, setCurrent] = useState<PartnerSubscriptionPlan | null>(null);
+  const [assigned, setAssigned] = useState<PartnerSubscriptionPlan | null>(null);
+  const [checkout, setCheckout] = useState<SubscriptionCheckout | null>(null);
+  const [paymentStatus, setPaymentStatus] = useState<SubscriptionPaymentStatus | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+
+  async function loadOverview() {
+    try {
+      const response = await portalFetch<{ data: { current: PartnerSubscriptionPlan | null; assigned: PartnerSubscriptionPlan | null; checkout: SubscriptionCheckout | null } }>('/subscriptions');
+      setCurrent(response.data.current);
+      setAssigned(response.data.assigned);
+      setCheckout(response.data.checkout);
+    } catch (err) { setError(err instanceof Error ? err.message : t('partnerPortal.subscriptions.loadFailed')); }
+    finally { setLoading(false); }
+  }
+
+  useEffect(() => { void loadOverview(); }, []);
+
+  useEffect(() => {
+    if (!checkout || checkout.status !== 'pending' || ['success', 'failed', 'review'].includes(paymentStatus?.status ?? '')) return;
+    const timer = window.setInterval(() => {
+      void portalFetch<{ data: SubscriptionPaymentStatus }>(`/subscriptions/checkout/${encodeURIComponent(checkout.reference)}`)
+        .then((response) => {
+          setPaymentStatus(response.data);
+          if (response.data.status === 'success' || response.data.status === 'failed' || response.data.status === 'review') void loadOverview();
+        }).catch((err) => setError(err instanceof Error ? err.message : t('partnerPortal.subscriptions.statusFailed')));
+    }, 5000);
+    return () => window.clearInterval(timer);
+    // loadOverview is stable for this view; polling follows the assigned payment.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [checkout, paymentStatus?.status]);
+
+  async function copyAccount(accountNumber: string) {
+    try { await navigator.clipboard.writeText(accountNumber); }
+    catch { setError(t('partnerPortal.subscriptions.copyFailed')); }
+  }
+
+  return <section id="subscriptions" className="mt-6 scroll-mt-24 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+    <div className="bg-gradient-to-r from-slate-950 via-blue-950 to-brand-800 px-5 py-6 text-white sm:px-7">
+      <div className="flex items-center gap-3"><Tag size={20} className="text-blue-200" /><div><h2 className="text-2xl font-bold">{t('partnerPortal.subscriptions.title')}</h2><p className="mt-1 text-sm text-blue-100/80">{t('partnerPortal.subscriptions.subtitle')}</p></div></div>
+    </div>
+    <div className="space-y-5 p-4 sm:p-6">
+      {error && <div role="alert" className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm text-rose-700">{error}</div>}
+      {current ? <div className="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+        <p className="text-xs font-bold uppercase tracking-wide text-emerald-700">{t('partnerPortal.subscriptions.current')}</p>
+        <div className="mt-1 flex flex-wrap items-center justify-between gap-2"><strong className="text-lg text-slate-900">{current.name}</strong><span className="rounded-full bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800">{t('partnerPortal.subscriptions.active')}</span></div>
+        <p className="mt-1 text-sm text-slate-600">{current.description || current.code}</p>
+        <div className="mt-4 grid gap-2 sm:grid-cols-2">{current.service_rules.filter((rule) => rule.enabled).map((rule) => <div key={rule.category} className="flex items-start justify-between gap-3 rounded-lg border border-emerald-100 bg-white px-3 py-2 text-xs"><span className="font-semibold text-slate-700">{rule.label}</span><span className="shrink-0 font-bold text-slate-900">{rule.fixed_price !== null ? `₦${rule.fixed_price.toLocaleString()} / ${t('partnerPortal.subscriptions.request')}` : `${rule.discount_percent}% ${t('partnerPortal.subscriptions.off')}`}</span></div>)}</div>
+      </div> : !assigned && !loading ? <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700">{t('partnerPortal.subscriptions.standardFunding')}</div> : null}
+      {assigned && checkout && <div className="rounded-xl border border-blue-200 bg-blue-50 p-4 sm:p-5">
+        <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.adminAssigned')}</p>
+        <h3 className="mt-1 text-lg font-bold text-slate-900">{assigned.name}</h3>
+        <p className="mt-1 text-sm text-slate-600">{t('partnerPortal.subscriptions.adminAssignedHint')}</p>
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.exactTransfer')}</p><p className="mt-1 text-2xl font-extrabold text-slate-950">₦{checkout.amount.toLocaleString(undefined, { minimumFractionDigits: 2 })}</p></div><span className="rounded-full bg-white px-3 py-1 text-xs font-bold text-blue-800">{paymentStatus?.status === 'success' ? t('partnerPortal.subscriptions.paid') : paymentStatus?.status === 'failed' ? t('partnerPortal.subscriptions.failed') : paymentStatus?.status === 'review' ? t('partnerPortal.subscriptions.review') : t('partnerPortal.subscriptions.waiting')}</span></div>
+        {checkout.status === 'pending' && checkout.account_number && <div className="mt-4 grid gap-2 rounded-xl border border-blue-100 bg-white p-4 text-sm sm:grid-cols-3">
+          <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.bank')}</p><p className="font-bold text-slate-900">{checkout.bank_name ?? 'KatPay'}</p></div>
+          <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountName')}</p><p className="font-bold text-slate-900">{checkout.account_name ?? '—'}</p></div>
+          <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountNumber')}</p><div className="flex items-center gap-2"><p className="font-bold tracking-wide text-slate-900">{checkout.account_number}</p><button type="button" onClick={() => void copyAccount(checkout.account_number!)} aria-label={t('partnerPortal.subscriptions.copyAccount')} className="rounded-md p-1.5 text-brand-700 hover:bg-blue-50"><Copy size={15} /></button></div></div>
+        </div>}
+        <p className="mt-3 text-xs text-slate-600">{t('partnerPortal.subscriptions.reference')}: <span className="font-mono font-semibold">{checkout.reference}</span>{checkout.expires_at ? ` · ${t('partnerPortal.subscriptions.expires')} ${new Date(checkout.expires_at).toLocaleString()}` : ''}</p>
+        {checkout.status === 'pending' && checkout.checkout_url && <a href={checkout.checkout_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800">{t('partnerPortal.subscriptions.payKatPay')} <ArrowRight size={15} /></a>}
+        <p className="mt-2 text-xs text-slate-600">{checkout.message ?? paymentStatus?.message ?? t('partnerPortal.subscriptions.polling')}</p>
+      </div>}
+      {assigned && !checkout && <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800">{t('partnerPortal.subscriptions.pendingSetup')}</div>}
+      {!checkout && paymentStatus?.status === 'failed' && <div role="status" className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-800">{paymentStatus.message || t('partnerPortal.subscriptions.failed')}</div>}
+      {loading && <div className="flex items-center gap-2 py-4 text-sm text-slate-500"><LoaderCircle className="animate-spin" size={17} />{t('partnerPortal.subscriptions.loading')}</div>}
+    </div>
+  </section>;
+}
+
 function PartnerQuickLinks({ onLogout }: { onLogout: () => void }) {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
@@ -1121,6 +1201,7 @@ function PartnerQuickLinks({ onLogout }: { onLogout: () => void }) {
     ['overview', t('partnerPortal.quickLinks.overview')],
     ['onboarding', t('partnerPortal.quickLinks.onboarding')],
     ['wallet', t('partnerPortal.quickLinks.wallet')],
+    ['subscriptions', t('partnerPortal.quickLinks.subscriptions')],
     ['webhooks', t('partnerPortal.quickLinks.webhooks')],
     ['activity', t('partnerPortal.quickLinks.activity')],
     ['transactions', t('partnerPortal.quickLinks.transactions')],

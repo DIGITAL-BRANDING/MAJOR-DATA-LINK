@@ -46,6 +46,8 @@ import { GEO_POLITICAL_ZONES } from '../services/bvn-license-onboarding.service.
 import { JAMB_SERVICES } from './jamb.routes.js';
 import { getTinPrice, TIN_DOCUMENT_MAX_BASE64_LENGTH, type TinSubmission } from '../services/tin.service.js';
 import { getPartnerResultPinPrices, purchasePartnerResultPin, type ExamPinType } from '../services/result-pin.service.js';
+import { assertPartnerServiceEnabled, getPartnerSubscriptionPricingRules } from '../services/partner-service-pricing.service.js';
+import { PARTNER_SUBSCRIPTION_CATEGORY_LABELS } from '../services/partner-subscription-rules.js';
 
 export const partnerApiRoutes = Router();
 
@@ -329,6 +331,7 @@ partnerApiRoutes.post('/result-pins/:exam/purchase', purchaseLimiter, async (req
 });
 
 partnerApiRoutes.get('/data/plans/:network/categories', async (req, res) => {
+  await assertPartnerServiceEnabled(req.partner!.id, 'DATA_PURCHASE');
   const provider = await activeDataAirtimeProvider();
   const data = provider === 'bilalsadasub'
     ? await bilalsadasub.getDataPlanCategories(req.params.network)
@@ -338,6 +341,7 @@ partnerApiRoutes.get('/data/plans/:network/categories', async (req, res) => {
 });
 
 partnerApiRoutes.get('/data/plans/:network', async (req, res) => {
+  await assertPartnerServiceEnabled(req.partner!.id, 'DATA_PURCHASE');
   const category = typeof req.query.category === 'string' ? req.query.category : undefined;
   const provider = await activeDataAirtimeProvider();
   const plans = provider === 'bilalsadasub'
@@ -358,8 +362,14 @@ partnerApiRoutes.get('/verification/prices', async (_req, res) => {
 });
 
 partnerApiRoutes.get('/pricing', async (req, res) => {
-  const prices = await listPartnerEnterprisePrices(req.partner!.id);
-  res.json({ status: true, data: prices.filter((price) => price.isActive).map((price) => ({ service: price.service, label: price.label, unit_price: price.unitPrice })) });
+  const [prices, rules] = await Promise.all([listPartnerEnterprisePrices(req.partner!.id), getPartnerSubscriptionPricingRules(req.partner!.id)]);
+  res.json({ status: true,
+    data: prices.filter((price) => price.isActive).map((price) => ({ service: price.service, label: price.label, unit_price: price.unitPrice })),
+    subscription_pricing: [...rules.values()].filter((rule) => rule.isEnabled).map((rule) => ({
+      category: rule.category, label: PARTNER_SUBSCRIPTION_CATEGORY_LABELS[rule.category],
+      fixed_price: rule.unitPriceKobo === null ? null : koboToNaira(rule.unitPriceKobo),
+      discount_percent: rule.discountBasisPoints / 100
+    })) });
 });
 
 function verificationResponse(result: Awaited<ReturnType<typeof partnerVerification.ninByNin>>) {
@@ -524,6 +534,7 @@ partnerApiRoutes.get('/verification/bvn/retrieval/:ticketId', async (req, res) =
 
 partnerApiRoutes.post('/data/purchase', purchaseLimiter, async (req, res) => {
   const body = z.object({ network: z.string().min(1), plan_id: z.string().min(1), phone: z.string().trim().min(6).max(20) }).parse(req.body);
+  await assertPartnerServiceEnabled(req.partner!.id, 'DATA_PURCHASE');
   const provider = await activeDataAirtimeProvider();
   const plan = provider === 'bilalsadasub'
     ? await bilalsadasub.getDataPlan(body.network, body.plan_id)
@@ -534,7 +545,7 @@ partnerApiRoutes.post('/data/purchase', purchaseLimiter, async (req, res) => {
     amount: plan.amount,
     type: TransactionType.DATA_PURCHASE,
     description: `${plan.name} data purchase for ${body.phone}`,
-    metadata: { ...body, plan_name: plan.name, validity: plan.validity },
+    metadata: { ...body, service: 'DATA_PURCHASE', plan_name: plan.name, validity: plan.validity },
     idempotencyKey: idempotencyKeyFrom(req),
     provider,
     callProvider: (reference) => provider === 'bilalsadasub'
@@ -547,6 +558,7 @@ partnerApiRoutes.post('/data/purchase', purchaseLimiter, async (req, res) => {
 
 partnerApiRoutes.post('/airtime/purchase', purchaseLimiter, async (req, res) => {
   const body = z.object({ network: z.string().min(1), phone: z.string().trim().min(6).max(20), amount: z.number().positive().max(500000) }).parse(req.body);
+  await assertPartnerServiceEnabled(req.partner!.id, 'AIRTIME_PURCHASE');
   const provider = await activeDataAirtimeProvider();
   if (provider === 'vtpass') vtpass.assertConfigured();
   const result = await purchaseForPartner({
@@ -554,7 +566,7 @@ partnerApiRoutes.post('/airtime/purchase', purchaseLimiter, async (req, res) => 
     amount: body.amount,
     type: TransactionType.AIRTIME_PURCHASE,
     description: `Airtime purchase for ${body.phone}`,
-    metadata: body,
+    metadata: { ...body, service: 'AIRTIME_PURCHASE' },
     idempotencyKey: idempotencyKeyFrom(req),
     provider,
     callProvider: (reference) => provider === 'bilalsadasub'
