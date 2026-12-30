@@ -172,20 +172,20 @@ export default function PartnerApiDocsPage() {
   }
 }`} />
           </EndpointCard>
-          <EndpointCard method="POST" path="/subscriptions/checkout" title="Generate exact KatPay payment" icon={ArrowUpRight}>
+          <EndpointCard method="POST" path="/subscriptions/checkout" title="Generate exact subscription payment" icon={ArrowUpRight}>
             <p className="text-sm text-slate-600">Send an empty JSON object. The server uses the plan assigned by the administrator and reuses an existing pending payment when available; do not send a plan ID.</p>
             <ResponseExample json={`{
   "status": true,
-  "message": "Exact KatPay subscription payment is ready.",
+  "message": "Exact subscription payment is ready.",
   "data": {
     "reference": "NIMC-SUB-1798635012200-NAJC7WQM",
     "plan_name": "NIMC AGREGATOR TIER 2 = NOVICE",
     "amount": 25000,
     "account_number": "0123456789",
-    "account_name": "KATPAY / PARTNER NAME",
-    "bank_name": "WEMA BANK",
-    "expires_at": "2026-12-30T14:20:12.000Z",
-    "checkout_url": "https://katpay.co/pay/example",
+    "account_name": "PAYMENT ACCOUNT NAME",
+    "bank_name": "PROVIDER BANK",
+    "expires_at": null,
+    "checkout_url": "https://provider.example/checkout/example",
     "status": "pending",
     "message": null
   }

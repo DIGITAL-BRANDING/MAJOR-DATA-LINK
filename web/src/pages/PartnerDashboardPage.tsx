@@ -1135,7 +1135,7 @@ function PartnerOnboardingCenter({
 
 type PartnerSubscriptionRule = { category: string; label: string; enabled: boolean; fixed_price: number | null; discount_percent: number };
 type PartnerSubscriptionPlan = { id: string; code: string; name: string; description: string | null; price: number; is_active: boolean; service_rules: PartnerSubscriptionRule[] };
-type SubscriptionCheckout = { amount: number; reference: string; plan_name?: string | null; account_number: string | null; account_name: string | null; bank_name: string | null; expires_at: string | null; checkout_url: string | null; status: 'pending' | 'review' | 'failed'; message?: string | null };
+type SubscriptionCheckout = { amount: number; reference: string; provider?: 'katpay' | 'zenithpay'; plan_name?: string | null; account_number: string | null; account_name: string | null; bank_name: string | null; expires_at: string | null; checkout_url: string | null; status: 'pending' | 'review' | 'failed'; message?: string | null };
 type SubscriptionPaymentStatus = { status: 'pending' | 'success' | 'failed' | 'review'; reference: string; planName?: string | null; message?: string };
 
 function PartnerSubscriptionsPanel() {
@@ -1209,6 +1209,7 @@ function PartnerSubscriptionsPanel() {
         <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.adminAssigned')}</p>
         <h3 className="mt-1 text-lg font-bold text-slate-900">{assigned.name}</h3>
         <p className="mt-1 text-sm text-slate-600">{t('partnerPortal.subscriptions.adminAssignedHint')}</p>
+        <p className="mt-2 text-sm font-medium text-slate-700">{t('partnerPortal.subscriptions.paymentRequired')}</p>
         <div className="mt-4">
           <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.enabledServices')}</p>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -1226,12 +1227,13 @@ function PartnerSubscriptionsPanel() {
         </div>
         <div className="mt-4 flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.exactTransfer')}</p><p className="mt-1 text-2xl font-extrabold text-slate-950">₦{(checkout?.amount ?? assigned.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}</p></div>{checkout && <span className={`rounded-full px-3 py-1 text-xs font-bold ${checkout.status === 'failed' || paymentStatus?.status === 'failed' ? 'bg-rose-100 text-rose-800' : checkout.status === 'review' || paymentStatus?.status === 'review' ? 'bg-amber-100 text-amber-800' : paymentStatus?.status === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-blue-800'}`}>{checkout.status === 'failed' || paymentStatus?.status === 'failed' ? t('partnerPortal.subscriptions.failed') : checkout.status === 'review' || paymentStatus?.status === 'review' ? t('partnerPortal.subscriptions.review') : paymentStatus?.status === 'success' ? t('partnerPortal.subscriptions.paid') : t('partnerPortal.subscriptions.waiting')}</span>}</div>
         {checkout?.status === 'pending' && checkout.account_number && <div className="mt-4 grid gap-2 rounded-xl border border-blue-100 bg-white p-4 text-sm sm:grid-cols-3">
-          <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.bank')}</p><p className="font-bold text-slate-900">{checkout.bank_name ?? 'KatPay'}</p></div>
+          <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.bank')}</p><p className="font-bold text-slate-900">{checkout.bank_name ?? (checkout.provider === 'zenithpay' ? 'ZenithPay' : 'KatPay')}</p></div>
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountName')}</p><p className="font-bold text-slate-900">{checkout.account_name ?? '—'}</p></div>
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.accountNumber')}</p><div className="flex items-center gap-2"><p className="font-bold tracking-wide text-slate-900">{checkout.account_number}</p><button type="button" onClick={() => void copyAccount(checkout.account_number!)} aria-label={t('partnerPortal.subscriptions.copyAccount')} className="rounded-md p-1.5 text-brand-700 hover:bg-blue-50"><Copy size={15} /></button></div></div>
         </div>}
+        <p className="mt-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-sm font-semibold text-amber-950">{t('partnerPortal.subscriptions.exactAmountWarning')}</p>
         {checkout && <><p className="mt-3 text-xs text-slate-600">{t('partnerPortal.subscriptions.reference')}: <span className="font-mono font-semibold">{checkout.reference}</span>{checkout.expires_at ? ` · ${t('partnerPortal.subscriptions.expires')} ${new Date(checkout.expires_at).toLocaleString()}` : ''}</p>
-          {checkout.status === 'pending' && checkout.checkout_url && <a href={checkout.checkout_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800">{t('partnerPortal.subscriptions.payKatPay')} <ArrowRight size={15} /></a>}
+          {checkout.status === 'pending' && checkout.checkout_url && <a href={checkout.checkout_url} target="_blank" rel="noreferrer" className="mt-3 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white hover:bg-brand-800">{t('partnerPortal.subscriptions.payProvider')} <ArrowRight size={15} /></a>}
           <p className="mt-2 text-xs text-slate-600">{checkout.message ?? paymentStatus?.message ?? t('partnerPortal.subscriptions.polling')}</p>
         </>}
         {(!checkout || checkout.status === 'failed') && <button type="button" onClick={() => void generatePayment()} disabled={generating || loading} className="mt-4 inline-flex items-center gap-2 rounded-lg bg-brand-700 px-4 py-2.5 text-sm font-bold text-white transition hover:bg-brand-800 disabled:cursor-wait disabled:opacity-60">

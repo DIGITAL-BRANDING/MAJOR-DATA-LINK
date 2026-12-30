@@ -38,6 +38,10 @@ export function partnerSubscriptionPrice(service: string, basePriceNaira: number
 
 /** Resolve the actual charge price. Disabled plan groups are rejected at the API boundary. */
 export async function resolvePartnerServicePrice(partnerId: string, service: string, defaultPriceNaira: number) {
+  const subscriptionState = await prisma.partner.findUnique({ where: { id: partnerId }, select: { subscriptionPlanId: true, pendingSubscriptionPlanId: true } });
+  if (subscriptionState?.pendingSubscriptionPlanId && !subscriptionState.subscriptionPlanId) {
+    throw new ApiError(403, 'Your subscription needs renewal. Pay the exact assigned subscription amount to restore API access.', 'PARTNER_SUBSCRIPTION_RENEWAL_REQUIRED');
+  }
   const [access, override, rules] = await Promise.all([
     prisma.partnerServiceAccess.findUnique({ where: { partnerId_service: { partnerId, service } }, select: { isEnabled: true } }),
     prisma.partnerServicePrice.findUnique({ where: { partnerId_service: { partnerId, service } }, select: { priceKobo: true } }),
@@ -51,6 +55,10 @@ export async function resolvePartnerServicePrice(partnerId: string, service: str
 }
 
 export async function assertPartnerServiceEnabled(partnerId: string, service: string) {
+  const subscriptionState = await prisma.partner.findUnique({ where: { id: partnerId }, select: { subscriptionPlanId: true, pendingSubscriptionPlanId: true } });
+  if (subscriptionState?.pendingSubscriptionPlanId && !subscriptionState.subscriptionPlanId) {
+    throw new ApiError(403, 'Your subscription needs renewal. Pay the exact assigned subscription amount to restore API access.', 'PARTNER_SUBSCRIPTION_RENEWAL_REQUIRED');
+  }
   const rules = await getPartnerSubscriptionPricingRules(partnerId);
   const category = partnerSubscriptionCategoryForService(service);
   if (category && rules.size > 0 && !rules.get(category)?.isEnabled) {

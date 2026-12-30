@@ -227,6 +227,13 @@ const EnvSchema = z.object({
   // IP addresses can rotate between their webhook workers, so authentication
   // must rely on this merchant-specific secret rather than an IP allowlist.
   ZENITHPAY_WEBHOOK_SECRET: z.string().min(16).optional(),
+  // Subscription-only PWT credentials and callback verification. These never
+  // fall back to the DVA/funding credentials above.
+  ZENITHPAY_SUBSCRIPTION_BASE_URL: z.string().url().default('https://zenithpay.ng'),
+  ZENITHPAY_SUBSCRIPTION_API_KEY: z.string().min(16).optional(),
+  ZENITHPAY_SUBSCRIPTION_WEBHOOK_SECRET: z.string().min(16).optional(),
+  ZENITHPAY_SUBSCRIPTION_CALLBACK_URL: z.string().url().optional(),
+  PARTNER_SUBSCRIPTION_PAYMENT_PROVIDER: z.string().default('katpay').transform((value) => value.toLowerCase()).pipe(z.enum(['katpay', 'zenithpay'])),
 
   // --- KatPay (https://katpay.co/docs) - kept side-by-side with Paystack above as a
   // swappable alternative. Same "must never throw / never block signup" philosophy as

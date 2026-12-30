@@ -112,11 +112,11 @@ export function registerPartnerLookupRoutes(router: Router) {
       }
       const plan = await assignPartnerSubscriptionPlan(partnerId, planId);
       await notifyPartnerSafely({ partnerId, type: 'SYSTEM', title: 'Subscription plan assigned',
-        body: `${plan.name} was assigned by an administrator. Open Partner Portal → Subscriptions, then generate the exact KatPay payment when you are ready.`,
+        body: `${plan.name} was assigned by an administrator. Open Partner Portal → Subscriptions, then generate the exact subscription payment when you are ready.`,
         data: { route: '/partner-dashboard?view=subscriptions' }, dedupeKey: `partner-subscription-assigned:${partnerId}:${plan.id}:${Date.now()}` });
       await logAdminAction({ adminId: admin.id, action: 'PARTNER_SUBSCRIPTION_PLAN_ASSIGNED', targetType: 'Partner', targetId: partnerId,
         metadata: { planId } });
-      return res.redirect(backTo(`Subscription plan assigned. The partner can generate the exact ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })} KatPay payment from their portal; the plan activates after payment confirmation.`, 'success'));
+      return res.redirect(backTo(`Subscription plan assigned. The partner can generate the exact ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })} subscription payment from their portal; the plan activates after payment confirmation.`, 'success'));
     } catch (error) {
       const message = error instanceof ApiError ? error.message : 'Could not assign this subscription type.';
       console.error('[partner-lookup] subscription assignment failed:', error);
@@ -563,11 +563,11 @@ function renderPage(params: {
     ? `<div class="card">
       <h2>Partner subscription</h2>
       ${subscriptionStorageReady ? `<p class="hint">${partner.subscriptionPlan ? `Active type <b>${escape(partner.subscriptionPlan.name)}</b> (${escape(partner.subscriptionPlan.code)})${partner.subscriptionActivatedAt ? ` · activated ${partner.subscriptionActivatedAt.toLocaleDateString('en-NG')}` : ''}` : 'No active subscription type; standard wallet funding remains in effect.'}${partner.pendingSubscriptionPlanId ? ` · Payment pending for the admin-assigned plan.` : ''}</p>
-      <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assign this plan? The partner will generate its exact KatPay payment from their portal.' : 'Clear this partner subscription and return them to standard wallet funding?')">
+      <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assign this plan? The partner will generate its exact subscription payment from their portal.' : 'Clear this partner subscription and return them to standard wallet funding?')">
         <input type="hidden" name="partner_id" value="${escape(partner.id)}"><input type="hidden" name="q" value="${escape(q)}">
         <select name="subscription_plan_id" aria-label="Partner subscription type">
           <option value="">Standard wallet funding (no subscription)</option>
-          ${subscriptionPlans.map((plan) => `<option value="${escape(plan.id)}" ${partner.subscriptionPlanId === plan.id || partner.pendingSubscriptionPlanId === plan.id ? 'selected' : ''} ${!plan.isActive && partner.subscriptionPlanId !== plan.id && partner.pendingSubscriptionPlanId !== plan.id ? 'disabled' : ''}>${escape(plan.name)} · KatPay ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })}${plan.isActive ? '' : ' · inactive'}</option>`).join('')}
+          ${subscriptionPlans.map((plan) => `<option value="${escape(plan.id)}" ${partner.subscriptionPlanId === plan.id || partner.pendingSubscriptionPlanId === plan.id ? 'selected' : ''} ${!plan.isActive && partner.subscriptionPlanId !== plan.id && partner.pendingSubscriptionPlanId !== plan.id ? 'disabled' : ''}>${escape(plan.name)} · fee ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })}${plan.isActive ? '' : ' · inactive'}</option>`).join('')}
         </select><button type="submit">Assign plan to partner</button>
         <a class="link" href="/admin/partner-subscriptions">Manage subscription types and service prices &rarr;</a>
       </form>` : `<p class="banner">The app's runtime database is missing partner-subscription schema, even though the migration runner reported no pending migrations. Check that Railway's DATABASE_URL and DIRECT_URL point to the same Supabase project and postgres database, then reload this page. Partner lookup and wallet details remain available.</p>`}

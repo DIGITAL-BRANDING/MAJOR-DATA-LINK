@@ -9,18 +9,20 @@ import { notifyPartnerSafely } from './notification.service.js';
 import { sendPartnerLowBalanceEmail } from '../lib/email.js';
 import { env } from '../config/env.js';
 
-function queuePartnerLowBalanceAlert(params: { partnerId: string; balanceKobo: bigint; reference?: string }) {
+function queuePartnerLowBalanceAlert(params: { partnerId: string; balanceKobo: bigint; reference?: string; subscriptionRenewalRequired?: boolean }) {
   const thresholdNaira = env.PARTNER_WALLET_LOW_BALANCE_THRESHOLD_NAIRA;
   const thresholdKobo = nairaToKobo(thresholdNaira);
-  if (params.balanceKobo >= thresholdKobo) return;
+  if (!params.subscriptionRenewalRequired && params.balanceKobo >= thresholdKobo) return;
   const balanceNaira = koboToNaira(params.balanceKobo);
-  const dedupeKey = `partner-low-balance:${params.partnerId}:${new Date().toISOString().slice(0, 10)}`;
+  const dedupeKey = `${params.subscriptionRenewalRequired ? 'partner-subscription-expired' : 'partner-low-balance'}:${params.partnerId}:${new Date().toISOString().slice(0, 10)}`;
   void (async () => {
-    const body = `Your balance is ₦${balanceNaira.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, below the ₦${thresholdNaira.toLocaleString('en-NG')} alert threshold. Requests that cost more than your available balance will be rejected before processing; low balance does not affect result accuracy.`;
+    const body = params.subscriptionRenewalRequired
+      ? 'Your wallet balance is too low for the subscription service prices, so API access is paused. Pay the exact assigned subscription fee to reactivate your plan. Wallet funding is separate and is still needed to pay for service requests.'
+      : `Your balance is ₦${balanceNaira.toLocaleString('en-NG', { minimumFractionDigits: 2 })}, below the ₦${thresholdNaira.toLocaleString('en-NG')} alert threshold. Requests that cost more than your available balance will be rejected before processing; low balance does not affect result accuracy.`;
     try {
       await prisma.partnerNotification.create({ data: {
-        id: nanoid(), partnerId: params.partnerId, type: 'WALLET', title: 'Your API wallet balance is low', body, dedupeKey,
-        data: { ...(params.reference ? { reference: params.reference } : {}), balance: balanceNaira, threshold: thresholdNaira, action_url: '/partner-dashboard?view=wallet' }
+        id: nanoid(), partnerId: params.partnerId, type: 'WALLET', title: params.subscriptionRenewalRequired ? 'Subscription paused: wallet balance is too low' : 'Your API wallet balance is low', body, dedupeKey,
+        data: { ...(params.reference ? { reference: params.reference } : {}), balance: balanceNaira, threshold: thresholdNaira, action_url: params.subscriptionRenewalRequired ? '/partner-dashboard?view=subscriptions' : '/partner-dashboard?view=wallet' }
       } });
     } catch (error) {
       const existingAlert = await prisma.partnerNotification.findUnique({ where: { dedupeKey }, select: { id: true } });
@@ -32,6 +34,25 @@ function queuePartnerLowBalanceAlert(params: { partnerId: string; balanceKobo: b
     const emailResult = await sendPartnerLowBalanceEmail({ ...partner, balanceNaira, thresholdNaira });
     if (!emailResult.sent) console.warn('[partner-wallet] low-balance email was not accepted', JSON.stringify({ partnerId: params.partnerId, error: emailResult.error }));
   })().catch((error) => console.error('[partner-wallet] low-balance notification failed', params.partnerId, error));
+}
+
+async function expireSubscriptionIfWalletCannotCoverAnyFixedService(partnerId: string, balanceKobo: bigint, reference?: string) {
+  const partner = await prisma.partner.findUnique({ where: { id: partnerId }, select: { subscriptionPlanId: true } });
+  if (!partner?.subscriptionPlanId) return false;
+  const plan = await prisma.partnerSubscriptionPlan.findUnique({ where: { id: partner.subscriptionPlanId }, select: {
+    serviceRules: { where: { isEnabled: true }, select: { unitPriceKobo: true } }
+  } });
+  const minimumFixedServicePrice = plan?.serviceRules.map((rule) => rule.unitPriceKobo)
+    .filter((price): price is bigint => price !== null && price > 0n)
+    .sort((a, b) => a < b ? -1 : a > b ? 1 : 0)[0] ?? 1n;
+  if (balanceKobo >= minimumFixedServicePrice) return false;
+  const changed = await prisma.partner.updateMany({ where: { id: partnerId, subscriptionPlanId: partner.subscriptionPlanId }, data: {
+    subscriptionPlanId: null,
+    pendingSubscriptionPlanId: partner.subscriptionPlanId,
+    subscriptionActivatedAt: null
+  } });
+  if (changed.count) queuePartnerLowBalanceAlert({ partnerId, balanceKobo, reference, subscriptionRenewalRequired: true });
+  return changed.count > 0;
 }
 
 export async function debitPartnerWallet(input: {
@@ -112,9 +133,22 @@ export async function debitPartnerWallet(input: {
     });
   } catch (error) {
     if (error instanceof ApiError && error.code === 'INSUFFICIENT_BALANCE') {
-      void prisma.partner.findUnique({ where: { id: input.partnerId }, select: { walletBalanceKobo: true } }).then((partner) => {
-        if (partner) queuePartnerLowBalanceAlert({ partnerId: input.partnerId, balanceKobo: partner.walletBalanceKobo });
-      }).catch((lookupError) => console.error('[partner-wallet] could not check low balance after rejected request', input.partnerId, lookupError));
+      try {
+        const partner = await prisma.partner.findUnique({ where: { id: input.partnerId }, select: { walletBalanceKobo: true, subscriptionPlanId: true } });
+        if (partner) {
+          const subscriptionRenewalRequired = Boolean(partner.subscriptionPlanId);
+          if (partner.subscriptionPlanId) {
+            await prisma.partner.updateMany({ where: { id: input.partnerId, subscriptionPlanId: partner.subscriptionPlanId }, data: {
+              subscriptionPlanId: null,
+              pendingSubscriptionPlanId: partner.subscriptionPlanId,
+              subscriptionActivatedAt: null
+            } });
+          }
+          queuePartnerLowBalanceAlert({ partnerId: input.partnerId, balanceKobo: partner.walletBalanceKobo, subscriptionRenewalRequired });
+        }
+      } catch (lookupError) {
+        console.error('[partner-wallet] could not check low balance after rejected request', input.partnerId, lookupError);
+      }
     }
     throw error;
   }
@@ -206,6 +240,13 @@ export async function completePartnerPurchase(
   if (!transaction) {
     if (lastError) throw lastError;
     throw new ApiError(503, 'Could not persist the completed provider response. Please retry using the same idempotency key.', 'VERIFICATION_RESULT_SAVE_FAILED');
+  }
+  if (transaction.status === TransactionStatus.SUCCESS) {
+    try {
+      await expireSubscriptionIfWalletCannotCoverAnyFixedService(transaction.partnerId, transaction.balanceAfterKobo, transaction.reference);
+    } catch (error) {
+      console.error('[partner-subscription] could not update low-balance subscription state', transaction.reference, error);
+    }
   }
   if (!changed) return transaction;
   // Persist the financial result before queueing its notification. A webhook

@@ -17,7 +17,7 @@ import { advanceSession } from '../services/whatsapp-session.service.js';
 import { partnerVerification } from '../services/partner-verification.service.js';
 import { checkIpeClearanceStatus, checkNinValidationStatus } from '../services/verification.service.js';
 import { applyResendEmailDeliveryEvent } from '../services/resend-email-delivery.service.js';
-import { completePartnerSubscriptionPayment, markPartnerSubscriptionPaymentFailed } from '../services/partner-subscription.service.js';
+import { completePartnerSubscriptionPayment, markPartnerSubscriptionPaymentFailed, reconcileZenithPaySubscriptionOrder } from '../services/partner-subscription.service.js';
 
 function normalizeKatpayStatus(value: unknown): string | undefined {
   if (typeof value === 'string' || typeof value === 'number') return String(value).trim().toUpperCase();
@@ -47,6 +47,10 @@ function zenithValue(payload: Record<string, any>, keys: string[]) {
     payload.data?.paymentDetails,
     payload.transaction?.paymentDetails,
     payload.data?.transaction?.paymentDetails,
+    payload.data?.transaction_details,
+    payload.transaction_details,
+    payload.data?.meta_data,
+    payload.meta_data,
     payload,
     payload.data,
     payload.transaction,
@@ -247,6 +251,47 @@ webhookRoutes.post('/zenithpay', async (req, res) => {
   }
 
   return res.sendStatus(200);
+});
+
+/** ZenithPay PWT subscriptions use their own callback URL and signing token. */
+webhookRoutes.get('/zenithpay/subscription', (_req, res) => {
+  res.json({ status: true, webhook: 'zenithpay_subscription', ready: Boolean(env.ZENITHPAY_SUBSCRIPTION_WEBHOOK_SECRET ?? env.ZENITHPAY_SUBSCRIPTION_API_KEY), signature_required: true });
+});
+
+webhookRoutes.post('/zenithpay/subscription', async (req, res) => {
+  const rawBody = req.body as Buffer;
+  if (!Buffer.isBuffer(rawBody)) return res.status(400).json({ status: false, message: 'Raw webhook body is required' });
+  const timestamp = req.header('x-zenithpay-timestamp')?.trim() ?? '';
+  const receivedSignature = req.header('x-zenithpay-signature')?.trim() ?? '';
+  // ZenithPay documents the Developer token as the callback signing token. A
+  // distinct signing secret can be set, otherwise use the subscription token;
+  // never fall back to DVA/funding credentials.
+  const secret = env.ZENITHPAY_SUBSCRIPTION_WEBHOOK_SECRET ?? env.ZENITHPAY_SUBSCRIPTION_API_KEY;
+  if (!timestamp || !receivedSignature || !secret) return res.status(401).json({ status: false, message: 'Missing subscription webhook authentication information' });
+  const timestampSeconds = /^\d+$/.test(timestamp) ? Number(timestamp) : Number.NaN;
+  if (!Number.isSafeInteger(timestampSeconds) || Math.abs(Math.floor(Date.now() / 1000) - timestampSeconds) > 300) {
+    return res.status(401).json({ status: false, message: 'Invalid or expired webhook timestamp' });
+  }
+  const expectedSignature = crypto.createHmac('sha256', secret).update(`${timestamp}.`).update(rawBody).digest('hex');
+  const receivedBuffer = Buffer.from(receivedSignature, 'utf8');
+  const expectedBuffer = Buffer.from(expectedSignature, 'utf8');
+  if (receivedBuffer.length !== expectedBuffer.length || !crypto.timingSafeEqual(receivedBuffer, expectedBuffer)) {
+    return res.status(401).json({ status: false, message: 'Invalid webhook signature' });
+  }
+  let event: Record<string, any>;
+  try { event = JSON.parse(rawBody.toString('utf8')) as Record<string, any>; }
+  catch { return res.status(400).json({ status: false, message: 'Malformed JSON webhook' }); }
+  // A signed callback is only a prompt to query ZenithPay's owned-order status
+  // endpoint; its body never directly activates a subscription.
+  const reference = String(zenithValue(event, ['order_id', 'orderId', 'order_no', 'orderNo', 'merchant_reference', 'merchantReference', 'transaction_id', 'transactionId', 'reference']) ?? '').trim();
+  if (!reference) return res.status(400).json({ status: false, message: 'Subscription payment reference is required' });
+  try {
+    await reconcileZenithPaySubscriptionOrder(reference);
+    return res.status(200).json({ status: true, received: true });
+  } catch (error) {
+    console.error('[zenithpay-subscription-webhook] reconciliation failed', error);
+    return res.status(500).json({ status: false, message: 'Subscription payment reconciliation failed' });
+  }
 });
 
 /**

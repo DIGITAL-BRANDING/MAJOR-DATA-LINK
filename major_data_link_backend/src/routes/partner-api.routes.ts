@@ -208,7 +208,7 @@ partnerApiRoutes.get('/subscriptions', async (req, res) => {
 partnerApiRoutes.post('/subscriptions/checkout', async (req, res) => {
   const checkout = await createPartnerSubscriptionCheckout(req.partner!.id);
   res.set('Cache-Control', 'no-store');
-  res.status(201).json({ status: true, message: 'Exact KatPay subscription payment is ready.', data: checkout });
+  res.status(201).json({ status: true, message: 'Exact subscription payment is ready.', data: checkout });
 });
 
 partnerApiRoutes.get('/subscriptions/checkout/:reference', async (req, res) => {

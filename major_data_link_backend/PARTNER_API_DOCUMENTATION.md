@@ -330,7 +330,7 @@ farashin da za a caje. Kalmar sirrin portal ta shiga dashboard ce kawai.
 **Subscription plans:** Subscription type ana ƙirƙirawa da kuma ware shi daga
 Admin → Partner Subscriptions / Partner Lookup. Partner ba ya iya zaɓar ko sauya
 Tier daga portal ko API. Partner zai iya duba plan ɗin da admin ya ware masa, ya
-samar da exact KatPay payment, sannan ya duba payment status ta waɗannan API-key
+samar da exact subscription payment ta provider ɗin da aka saita (KatPay ko ZenithPay), sannan ya duba payment status ta waɗannan API-key
 endpoints. Ana kunna sabon plan ne bayan an tabbatar da biyan ainihin adadin. Har
 sai an tabbatar, tsohon wallet-funding arrangement na partner ɗin yana nan. Plan
 ɗin da ya kunna yana iya saita fixed price ga NIN
@@ -339,6 +339,10 @@ Airtime da Data suna amfani da percent discount. API ɗin yana cire service grou
 da admin ya kashe daga `GET /pricing`/`GET /verification/prices`, kuma yana
 ƙin kiran su da `PARTNER_SERVICE_DISABLED`. Biyan subscription yana waje da
 partner wallet kuma ba ya canza wallet balance.
+Idan wallet bai iya biyan farashin service ba, subscription access yana tsayawa kuma
+`assigned` zai nuna plan ɗin da admin ya ware domin partner ya biya kuɗin plan ɗin
+daidai ya sake kunna shi. Biyan plan ba ya ƙara kuɗi cikin wallet; wallet funding
+na service requests dabam yake.
 
 **Duba assigned/current subscription:** `GET /subscriptions`
 
@@ -351,7 +355,7 @@ Yana mayar da `current`, `assigned` (plan da admin ya ware amma ba a biya ba), d
 `checkout` idan akwai payment da ake jira. `service_rules` suna nuna services da
 admin ya kunna, fixed price a kowane request, ko discount na Airtime/Data.
 
-**Samar da exact KatPay payment:** `POST /subscriptions/checkout`
+**Samar da exact subscription payment:** `POST /subscriptions/checkout`
 
 ```http
 POST https://k-tech.com.ng/api/v1/subscriptions/checkout
@@ -368,16 +372,16 @@ akwai maimakon ƙirƙirar wani daban.
 ```json
 {
   "status": true,
-  "message": "Exact KatPay subscription payment is ready.",
+  "message": "Exact subscription payment is ready.",
   "data": {
     "reference": "NIMC-SUB-1798635012200-NAJC7WQM",
     "plan_name": "NIMC AGREGATOR TIER 2 = NOVICE",
     "amount": 25000,
     "account_number": "0123456789",
-    "account_name": "KATPAY / PARTNER NAME",
-    "bank_name": "WEMA BANK",
-    "expires_at": "2026-12-30T14:20:12.000Z",
-    "checkout_url": "https://katpay.co/pay/example",
+    "account_name": "PAYMENT ACCOUNT NAME",
+    "bank_name": "PROVIDER BANK",
+    "expires_at": null,
+    "checkout_url": "https://provider.example/checkout/example",
     "status": "pending",
     "message": null
   }
