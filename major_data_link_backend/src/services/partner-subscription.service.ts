@@ -20,6 +20,14 @@ function katpayProfileForSubscriptionMetadata(metadata: Record<string, unknown>)
   return metadata.katpay_profile === 'subscription' ? 'subscription' : 'legacy';
 }
 
+function subscriptionReferencePrefix(plan: { code: string; name: string }) {
+  const identity = `${plan.code} ${plan.name}`.toUpperCase();
+  const family = ['NIMC', 'NIN', 'BVN', 'CAC', 'TIN', 'IPE'].find((item) =>
+    new RegExp(`(^|[^A-Z0-9])${item}([^A-Z0-9]|$)`).test(identity)
+  );
+  return `${family ?? 'SUB'}-SUB`;
+}
+
 export async function listPartnerSubscriptionPlans() {
   return prisma.partnerSubscriptionPlan.findMany({ orderBy: [{ isActive: 'desc' }, { name: 'asc' }], include: PLAN_INCLUDE });
 }
@@ -166,7 +174,7 @@ export async function createPartnerSubscriptionCheckout(partnerId: string) {
     }
   }
 
-  const reference = `MDL-SUB-${Date.now()}-${nanoid(8).toUpperCase()}`;
+  const reference = `${subscriptionReferencePrefix(plan)}-${Date.now()}-${nanoid(8).toUpperCase()}`;
   const payment = await katpayService.createTransferPayment({
     amount: koboToNaira(plan.priceKobo), customerName: partner.businessName, customerEmail: partner.email,
     customerPhone: partner.phone ?? undefined, merchantReference: reference, description: `Partner subscription: ${plan.name}`,
