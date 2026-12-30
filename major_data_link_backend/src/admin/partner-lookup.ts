@@ -570,7 +570,7 @@ function renderPage(params: {
           ${subscriptionPlans.map((plan) => `<option value="${escape(plan.id)}" ${partner.subscriptionPlanId === plan.id || partner.pendingSubscriptionPlanId === plan.id ? 'selected' : ''} ${!plan.isActive && partner.subscriptionPlanId !== plan.id && partner.pendingSubscriptionPlanId !== plan.id ? 'disabled' : ''}>${escape(plan.name)} · KatPay ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })}${plan.isActive ? '' : ' · inactive'}</option>`).join('')}
         </select><button type="submit">Assign plan to partner</button>
         <a class="link" href="/admin/partner-subscriptions">Manage subscription types and service prices &rarr;</a>
-      </form>` : `<p class="banner">Subscription data is not available yet. Apply the pending partner-subscription database migration, then reload this page. Partner lookup and wallet details are still available.</p>`}
+      </form>` : `<p class="banner">The app's runtime database is missing partner-subscription schema, even though the migration runner reported no pending migrations. Check that Railway's DATABASE_URL and DIRECT_URL point to the same Supabase project and postgres database, then reload this page. Partner lookup and wallet details remain available.</p>`}
     </div>`
     : '';
 
