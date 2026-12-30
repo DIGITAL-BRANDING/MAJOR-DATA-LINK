@@ -60,31 +60,39 @@ export function registerPartnerLookupRoutes(router: Router) {
     if (!admin) return res.redirect('/admin/login');
 
     const q = typeof req.query.q === 'string' ? req.query.q.trim() : '';
-    let partner: Awaited<ReturnType<typeof findPartner>> = null;
+    let partner: PartnerLookupPartner | null = null;
     let summary: Awaited<ReturnType<typeof getPartnerActivitySummary>> | null = null;
     let serviceCounts: Awaited<ReturnType<typeof getPartnerServiceCounts>> | null = null;
     let apiKeyCounts: { active: number; revoked: number } | null = null;
     let recentTransactions: Awaited<ReturnType<typeof recentTransactionsFor>> = [];
     let subscriptionPlans: Awaited<ReturnType<typeof listPartnerSubscriptionPlans>> = [];
+    let subscriptionStorageReady = true;
     let notFound = false;
 
     if (q) {
-      partner = await findPartner(q);
-      if (partner) {
-        [summary, apiKeyCounts, recentTransactions, serviceCounts, subscriptionPlans] = await Promise.all([
-          getPartnerActivitySummary(partner.id),
-          apiKeyCountsFor(partner.id),
-          recentTransactionsFor(partner.id),
-          getPartnerServiceCounts(partner.id),
-          listPartnerSubscriptionPlans()
+      const foundPartner = await findPartner(q);
+      if (foundPartner) {
+        const [partnerSummary, partnerApiKeyCounts, partnerTransactions, partnerServiceCounts, subscriptionData] = await Promise.all([
+          getPartnerActivitySummary(foundPartner.id),
+          apiKeyCountsFor(foundPartner.id),
+          recentTransactionsFor(foundPartner.id),
+          getPartnerServiceCounts(foundPartner.id),
+          loadPartnerSubscriptionAdminData(foundPartner.id)
         ]);
+        partner = { ...foundPartner, ...subscriptionData.state };
+        summary = partnerSummary;
+        apiKeyCounts = partnerApiKeyCounts;
+        recentTransactions = partnerTransactions;
+        serviceCounts = partnerServiceCounts;
+        subscriptionPlans = subscriptionData.plans;
+        subscriptionStorageReady = subscriptionData.available;
       } else {
         notFound = true;
       }
     }
 
     res.type('html').send(
-      renderPage({ admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, subscriptionPlans, notFound, flash: flashFromQuery(req.query) })
+      renderPage({ admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, subscriptionPlans, subscriptionStorageReady, notFound, flash: flashFromQuery(req.query) })
     );
   });
 
@@ -303,14 +311,50 @@ async function findPartner(q: string) {
       webhookUrl: true,
       enterpriseOfferCode: true,
       apiAccessManualOverride: true,
-      subscriptionPlanId: true,
-      subscriptionActivatedAt: true,
-      pendingSubscriptionPlanId: true,
-      subscriptionPlan: { select: { id: true, code: true, name: true, priceKobo: true, isActive: true } },
       lastPortalLoginAt: true,
       createdAt: true
     }
   });
+}
+
+type PartnerSubscriptionState = {
+  subscriptionPlanId: string | null;
+  subscriptionActivatedAt: Date | null;
+  pendingSubscriptionPlanId: string | null;
+  subscriptionPlan: { id: string; code: string; name: string; priceKobo: bigint; isActive: boolean } | null;
+};
+type PartnerLookupPartner = NonNullable<Awaited<ReturnType<typeof findPartner>>> & PartnerSubscriptionState;
+
+/**
+ * Keep the core partner lookup usable while a deployment is still applying
+ * the subscription migration. Subscription fields are read separately so a
+ * missing new column/table cannot turn the whole lookup into a generic 500.
+ */
+async function loadPartnerSubscriptionAdminData(partnerId: string) {
+  const emptyState: PartnerSubscriptionState = {
+    subscriptionPlanId: null,
+    subscriptionActivatedAt: null,
+    pendingSubscriptionPlanId: null,
+    subscriptionPlan: null
+  };
+  try {
+    const [subscription, plans] = await Promise.all([
+      prisma.partner.findUnique({
+        where: { id: partnerId },
+        select: {
+          subscriptionPlanId: true,
+          subscriptionActivatedAt: true,
+          pendingSubscriptionPlanId: true,
+          subscriptionPlan: { select: { id: true, code: true, name: true, priceKobo: true, isActive: true } }
+        }
+      }),
+      listPartnerSubscriptionPlans()
+    ]);
+    return { available: true, plans, state: subscription ?? emptyState };
+  } catch (error) {
+    console.error('[partner-lookup] subscription data unavailable; check the partner subscription migration:', error);
+    return { available: false, plans: [], state: emptyState };
+  }
 }
 
 /**
@@ -322,12 +366,14 @@ async function findPartner(q: string) {
 export async function partnerLookupPayload(q: string) {
   const partner = await findPartner(q);
   if (!partner) return null;
-  const [summary, apiKeys, transactions, serviceCounts] = await Promise.all([
+  const [summary, apiKeys, transactions, serviceCounts, subscriptionData] = await Promise.all([
     getPartnerActivitySummary(partner.id),
     apiKeyCountsFor(partner.id),
     recentTransactionsFor(partner.id),
-    getPartnerServiceCounts(partner.id)
+    getPartnerServiceCounts(partner.id),
+    loadPartnerSubscriptionAdminData(partner.id)
   ]);
+  const subscriptionPartner = { ...partner, ...subscriptionData.state };
   return {
     partner: {
       id: partner.id,
@@ -342,12 +388,12 @@ export async function partnerLookupPayload(q: string) {
       webhook_url: partner.webhookUrl,
       enterprise_offer_code: partner.enterpriseOfferCode,
       api_access_manual_override: partner.apiAccessManualOverride,
-      subscription: partner.subscriptionPlan ? {
-        id: partner.subscriptionPlan.id,
-        code: partner.subscriptionPlan.code,
-        name: partner.subscriptionPlan.name,
-        activated_at: partner.subscriptionActivatedAt?.toISOString() ?? null,
-        active: partner.subscriptionPlan.isActive
+      subscription: subscriptionPartner.subscriptionPlan ? {
+        id: subscriptionPartner.subscriptionPlan.id,
+        code: subscriptionPartner.subscriptionPlan.code,
+        name: subscriptionPartner.subscriptionPlan.name,
+        activated_at: subscriptionPartner.subscriptionActivatedAt?.toISOString() ?? null,
+        active: subscriptionPartner.subscriptionPlan.isActive
       } : null,
       last_portal_login_at: partner.lastPortalLoginAt?.toISOString() ?? null,
       created_at: partner.createdAt.toISOString()
@@ -459,16 +505,17 @@ const PARTNER_STATUS_COLOR: Record<string, string> = {
 function renderPage(params: {
   admin: AdminSessionUser;
   q: string;
-  partner: Awaited<ReturnType<typeof findPartner>>;
+  partner: PartnerLookupPartner | null;
   summary: Awaited<ReturnType<typeof getPartnerActivitySummary>> | null;
   serviceCounts: Awaited<ReturnType<typeof getPartnerServiceCounts>> | null;
   apiKeyCounts: { active: number; revoked: number } | null;
   recentTransactions: Awaited<ReturnType<typeof recentTransactionsFor>>;
   subscriptionPlans: Awaited<ReturnType<typeof listPartnerSubscriptionPlans>>;
+  subscriptionStorageReady: boolean;
   notFound: boolean;
   flash: { type: 'success' | 'error'; message: string } | null;
 }) {
-  const { admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, subscriptionPlans, notFound, flash } = params;
+  const { admin, q, partner, summary, serviceCounts, apiKeyCounts, recentTransactions, subscriptionPlans, subscriptionStorageReady, notFound, flash } = params;
 
   const flashHtml = flash
     ? `<div class="banner ${flash.type === 'success' ? 'banner-success' : ''}">${escape(flash.message)}</div>`
@@ -515,7 +562,7 @@ function renderPage(params: {
   const subscriptionHtml = partner && canFinance(admin)
     ? `<div class="card">
       <h2>Partner subscription</h2>
-      <p class="hint">${partner.subscriptionPlan ? `Active type <b>${escape(partner.subscriptionPlan.name)}</b> (${escape(partner.subscriptionPlan.code)})${partner.subscriptionActivatedAt ? ` · activated ${partner.subscriptionActivatedAt.toLocaleDateString('en-NG')}` : ''}` : 'No active subscription type; standard wallet funding remains in effect.'}${partner.pendingSubscriptionPlanId ? ` · Payment pending for the admin-assigned plan.` : ''}</p>
+      ${subscriptionStorageReady ? `<p class="hint">${partner.subscriptionPlan ? `Active type <b>${escape(partner.subscriptionPlan.name)}</b> (${escape(partner.subscriptionPlan.code)})${partner.subscriptionActivatedAt ? ` · activated ${partner.subscriptionActivatedAt.toLocaleDateString('en-NG')}` : ''}` : 'No active subscription type; standard wallet funding remains in effect.'}${partner.pendingSubscriptionPlanId ? ` · Payment pending for the admin-assigned plan.` : ''}</p>
       <form class="override-form" method="POST" action="/admin/partner-lookup/subscription" onsubmit="return confirm(this.subscription_plan_id.value ? 'Assign this plan and create its exact KatPay payment for the partner? It activates after payment confirmation.' : 'Clear this partner subscription and return them to standard wallet funding?')">
         <input type="hidden" name="partner_id" value="${escape(partner.id)}"><input type="hidden" name="q" value="${escape(q)}">
         <select name="subscription_plan_id" aria-label="Partner subscription type">
@@ -523,7 +570,7 @@ function renderPage(params: {
           ${subscriptionPlans.map((plan) => `<option value="${escape(plan.id)}" ${partner.subscriptionPlanId === plan.id || partner.pendingSubscriptionPlanId === plan.id ? 'selected' : ''} ${!plan.isActive && partner.subscriptionPlanId !== plan.id && partner.pendingSubscriptionPlanId !== plan.id ? 'disabled' : ''}>${escape(plan.name)} · KatPay ₦${koboToNaira(plan.priceKobo).toLocaleString('en-NG', { minimumFractionDigits: 2 })}${plan.isActive ? '' : ' · inactive'}</option>`).join('')}
         </select><button type="submit">Assign plan to partner</button>
         <a class="link" href="/admin/partner-subscriptions">Manage subscription types and service prices &rarr;</a>
-      </form>
+      </form>` : `<p class="banner">Subscription data is not available yet. Apply the pending partner-subscription database migration, then reload this page. Partner lookup and wallet details are still available.</p>`}
     </div>`
     : '';
 
