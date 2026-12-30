@@ -44,39 +44,49 @@ function run(command, args, timeoutMs) {
 
 async function assertRuntimeDatabaseSchema() {
   if (!process.env.DATABASE_URL) {
-    throw new Error('[start] DATABASE_URL is required for the post-migration schema check');
+    console.warn('[start] DATABASE_URL is unavailable for the optional partner-subscription schema check; continuing startup');
+    return false;
   }
 
-  const { PrismaClient } = await import('@prisma/client');
-  const client = new PrismaClient({ log: ['error'] });
   try {
-    const rows = await client.$queryRaw`
-      SELECT table_name, column_name
-      FROM information_schema.columns
-      WHERE table_schema = current_schema()
-        AND (
-          (table_name = 'Partner' AND column_name IN ('subscriptionPlanId', 'pendingSubscriptionPlanId'))
-          OR (table_name = 'PartnerSubscriptionPlan' AND column_name = 'id')
-          OR (table_name = 'PartnerSubscriptionServiceRule' AND column_name = 'planId')
-        )
-    `;
-    const found = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`));
-    const required = [
-      'Partner.subscriptionPlanId',
-      'Partner.pendingSubscriptionPlanId',
-      'PartnerSubscriptionPlan.id',
-      'PartnerSubscriptionServiceRule.planId'
-    ];
-    const missing = required.filter((item) => !found.has(item));
-    if (missing.length) {
-      throw new Error(
-        `[start] Runtime DATABASE_URL is missing partner-subscription schema: ${missing.join(', ')}. ` +
-        'Prisma migrations use DIRECT_URL; confirm both URLs point to the same Supabase project and database.'
-      );
+    const { PrismaClient } = await import('@prisma/client');
+    const client = new PrismaClient({ log: ['error'] });
+    try {
+      const rows = await client.$queryRaw`
+        SELECT table_name, column_name
+        FROM information_schema.columns
+        WHERE table_schema = current_schema()
+          AND (
+            (table_name = 'Partner' AND column_name IN ('subscriptionPlanId', 'pendingSubscriptionPlanId'))
+            OR (table_name = 'PartnerSubscriptionPlan' AND column_name = 'id')
+            OR (table_name = 'PartnerSubscriptionServiceRule' AND column_name = 'planId')
+          )
+      `;
+      const found = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`));
+      const required = [
+        'Partner.subscriptionPlanId',
+        'Partner.pendingSubscriptionPlanId',
+        'PartnerSubscriptionPlan.id',
+        'PartnerSubscriptionServiceRule.planId'
+      ];
+      const missing = required.filter((item) => !found.has(item));
+      if (missing.length) {
+        console.warn(
+          `[start] Partner-subscription schema is incomplete in the runtime database (${missing.join(', ')}). ` +
+          'Starting the rest of the API; subscription-specific features may be unavailable. Check that DIRECT_URL and DATABASE_URL target the same database.'
+        );
+        return false;
+      }
+      console.log('[start] Runtime database schema matches the generated Prisma client');
+      return true;
+    } finally {
+      await client.$disconnect().catch((error) => {
+        console.warn('[start] Could not disconnect the optional schema-check client cleanly:', error);
+      });
     }
-    console.log('[start] Runtime database schema matches the generated Prisma client');
-  } finally {
-    await client.$disconnect();
+  } catch (error) {
+    console.warn('[start] Optional partner-subscription schema check failed; continuing startup:', error);
+    return false;
   }
 }
 
@@ -93,7 +103,9 @@ process.on('unhandledRejection', (reason) => {
 console.log('[start] Starting production deployment sequence');
 console.log('[start] Running Prisma migrations before starting the API');
 await run('npx', ['prisma', 'migrate', 'deploy'], migrationTimeoutMs);
-await assertRuntimeDatabaseSchema();
+// Diagnostic only: a partner-subscription schema mismatch must not prevent
+// unrelated retail, admin, or partner services from starting.
+void assertRuntimeDatabaseSchema();
 
 console.log('[start] Starting API server');
 await import('../dist/server.js');
