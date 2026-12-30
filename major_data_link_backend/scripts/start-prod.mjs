@@ -8,8 +8,6 @@ process.env.ADMIN_JS_TMP_DIR ??= join(tmpdir(), 'adminjs');
 // serve any request. Run `migrate deploy` before every production start so
 // the database and generated client are always in lockstep. The command is
 // idempotent: it only applies migrations that have not already been recorded.
-// `SKIP_MIGRATIONS_ON_START` is reserved for an operator-set emergency path.
-const skipMigrationsOnStart = process.env.SKIP_MIGRATIONS_ON_START === 'true';
 const migrationTimeoutMs = Number(process.env.MIGRATION_TIMEOUT_MS ?? 120_000);
 
 function run(command, args, timeoutMs) {
@@ -55,13 +53,8 @@ process.on('unhandledRejection', (reason) => {
 });
 
 console.log('[start] Starting production deployment sequence');
-
-if (skipMigrationsOnStart) {
-  console.warn('[start] SKIP_MIGRATIONS_ON_START=true; migrations were intentionally skipped');
-} else {
-  console.log('[start] Running Prisma migrations before starting the API');
-  await run('npx', ['prisma', 'migrate', 'deploy'], migrationTimeoutMs);
-}
+console.log('[start] Running Prisma migrations before starting the API');
+await run('npx', ['prisma', 'migrate', 'deploy'], migrationTimeoutMs);
 
 console.log('[start] Starting API server');
 await import('../dist/server.js');

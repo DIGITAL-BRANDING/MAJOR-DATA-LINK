@@ -14,6 +14,7 @@ Set these Railway variables:
 ```text
 NODE_ENV=production
 DATABASE_URL=postgresql://postgres.<PROJECT_REF>:<PASSWORD>@aws-0-<REGION>.pooler.supabase.com:5432/postgres?sslmode=require
+DIRECT_URL=postgresql://postgres:<PASSWORD>@db.<PROJECT_REF>.supabase.co:5432/postgres?sslmode=require
 AUTH_TOKEN_SECRET=<random string with at least 32 characters>
 ADMIN_SESSION_SECRET=<random string with at least 16 characters>
 ```
@@ -37,6 +38,8 @@ npm run start:prod
 ```
 
 `start:prod` runs `prisma migrate deploy` and then starts `node dist/server.js`.
+The default `npm start` command uses the same startup sequence, so production
+cannot serve a new Prisma client against a database missing its migrations.
 Railway serves the backend API, AdminJS, and frontend at `k-tech.com.ng`.
 Cloudflare Pages serves the frontend at `www.k-tech.com.ng`; set
 `WEB_ALLOWED_ORIGINS` to include both apex and `www` domains so its API and
