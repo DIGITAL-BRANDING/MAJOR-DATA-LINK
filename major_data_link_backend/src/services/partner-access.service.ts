@@ -50,7 +50,7 @@ export function partnerAccessSummary(
  * always top up to the next tier.
  */
 export async function requirePartnerAccess(partnerId: string, required: 'NIN_BVN' | 'FULL_API') {
-  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: partnerId } });
+  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: partnerId }, select: { status: true, walletBalanceKobo: true, apiAccessManualOverride: true } });
   if (partner.status !== PartnerStatus.ACTIVE) {
     throw new ApiError(403, 'Your Partner account must be approved before API access is available.', 'PARTNER_NOT_ACTIVE');
   }

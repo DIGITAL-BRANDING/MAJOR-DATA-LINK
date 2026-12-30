@@ -36,6 +36,7 @@ import { getPartnerAccessSummary } from '../services/partner-access.service.js';
 import { createEnterpriseOfferCode, ensurePartnerEnterpriseOfferCode } from '../services/partner-enterprise-profile.service.js';
 import { getPartnerSubscriptionOverview, getPartnerSubscriptionPaymentStatus } from '../services/partner-subscription.service.js';
 import { PARTNER_SUBSCRIPTION_CATEGORY_LABELS } from '../services/partner-subscription-rules.js';
+import { PARTNER_PORTAL_LOGIN_SELECT, PARTNER_PORTAL_PROFILE_SELECT } from '../lib/partner-select.js';
 
 /**
  * Self-service partner portal - a normal email+password login for the
@@ -178,7 +179,7 @@ partnerPortalRoutes.post('/register', async (req, res) => {
     })
     .parse(req.body);
 
-  const existing = await prisma.partner.findUnique({ where: { email: body.email } });
+  const existing = await prisma.partner.findUnique({ where: { email: body.email }, select: { id: true } });
   if (existing) {
     throw new ApiError(409, 'A partner account already exists with this email', 'ACCOUNT_EXISTS');
   }
@@ -205,7 +206,8 @@ partnerPortalRoutes.post('/register', async (req, res) => {
       enterpriseOfferCode: createEnterpriseOfferCode(),
       passwordHash,
       lastPortalLoginAt: new Date()
-    }
+    },
+    select: PARTNER_PORTAL_PROFILE_SELECT
   });
 
   void syncResendContact('partner', { id: partner.id, email: partner.email, name: partner.businessName, resendContactId: partner.resendContactId }).catch(() => {});
@@ -218,7 +220,7 @@ partnerPortalRoutes.post('/login', async (req, res) => {
   const body = z.object({ email: z.string().trim().email(), password: z.string().min(1) }).parse(req.body);
   const email = body.email.toLowerCase();
 
-  const partner = await prisma.partner.findUnique({ where: { email } });
+  const partner = await prisma.partner.findUnique({ where: { email }, select: PARTNER_PORTAL_LOGIN_SELECT });
   if (!partner || !partner.passwordHash) {
     throw new ApiError(401, 'Invalid email or password', 'INVALID_CREDENTIALS');
   }
@@ -239,7 +241,8 @@ partnerPortalRoutes.post('/login', async (req, res) => {
     );
     await prisma.partner.update({
       where: { id: partner.id },
-      data: { passwordFailures: next.failures, passwordLockedUntil: next.lockedUntil, passwordFailureAt: next.failureAt }
+      data: { passwordFailures: next.failures, passwordLockedUntil: next.lockedUntil, passwordFailureAt: next.failureAt },
+      select: { id: true }
     });
     throw new ApiError(401, 'Invalid email or password', 'INVALID_CREDENTIALS');
   }
@@ -252,7 +255,8 @@ partnerPortalRoutes.post('/login', async (req, res) => {
       passwordLockedUntil: cleared.lockedUntil,
       passwordFailureAt: cleared.failureAt,
       lastPortalLoginAt: new Date()
-    }
+    },
+    select: { id: true }
   });
 
   const tokens = await issuePartnerAuthTokens(partner);
@@ -274,7 +278,7 @@ partnerPortalRoutes.post('/logout', requirePartnerSession, async (req, res) => {
 });
 
 partnerPortalRoutes.get('/me', requirePartnerSession, async (req, res) => {
-  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } });
+  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, select: PARTNER_PORTAL_PROFILE_SELECT });
   const webhook = await webhookConfiguration(partner.id);
   res.json({ status: true, data: { ...(await partnerProfile(partner)), webhook } });
 });
@@ -360,7 +364,7 @@ partnerPortalRoutes.get('/api-keys', requirePartnerSession, async (req, res) => 
 
 partnerPortalRoutes.post('/api-keys', requirePartnerSession, async (req, res) => {
   const body = z.object({ name: z.string().trim().min(1).max(80).optional() }).parse(req.body ?? {});
-  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } });
+  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, select: { id: true, status: true } });
   if (partner.status !== 'ACTIVE') {
     throw new ApiError(
       403,
@@ -399,7 +403,7 @@ partnerPortalRoutes.post('/api-keys/:id/revoke', requirePartnerSession, async (r
 partnerPortalRoutes.post('/api-keys/:id/rotate', requirePartnerSession, async (req, res) => {
   const keyId = String(req.params.id);
   const body = z.object({ name: z.string().trim().min(1).max(80).optional() }).parse(req.body ?? {});
-  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } });
+  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, select: { id: true, status: true } });
   if (partner.status !== 'ACTIVE') {
     throw new ApiError(403, 'Your account is not active yet.', 'PARTNER_NOT_ACTIVE');
   }
@@ -440,7 +444,7 @@ partnerPortalRoutes.post('/api-keys/:id/rotate', requirePartnerSession, async (r
 // programmatically instead of through this UI).
 
 partnerPortalRoutes.get('/wallet', requirePartnerSession, async (req, res) => {
-  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } });
+  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, select: { walletBalanceKobo: true, virtualAccountNumber: true, virtualAccountBank: true, virtualAccountProvider: true } });
   res.json({ status: true, data: partnerFundingResponse(partner) });
 });
 
@@ -476,7 +480,7 @@ partnerPortalRoutes.post('/wallet/fund/verify', requirePartnerSession, async (re
   res.json({
     status: result.status === 'success',
     message: result.status === 'success' ? 'Partner wallet funded' : `Payment ${result.status}`,
-    data: partnerFundingResponse(await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } }))
+    data: partnerFundingResponse(await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, select: { walletBalanceKobo: true, virtualAccountNumber: true, virtualAccountBank: true, virtualAccountProvider: true } }))
   });
 });
 
@@ -604,10 +608,14 @@ partnerPortalRoutes.post('/webhook/deliveries/:eventId/retry', requirePartnerSes
 // integrate against programmatically.
 
 partnerPortalRoutes.get('/summary', requirePartnerSession, async (req, res) => {
-  const [summary, partner] = await Promise.all([
+  const [summary, subscriptionOverview] = await Promise.all([
     getPartnerActivitySummary(req.partner!.id),
-    prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id }, include: { subscriptionPlan: { select: { code: true, name: true, isActive: true } } } })
+    getPartnerSubscriptionOverview(req.partner!.id).catch((error) => {
+      console.error('[partner-portal] subscription data unavailable while loading summary:', error);
+      return null;
+    })
   ]);
+  const subscription = subscriptionOverview?.current ?? null;
   res.json({
     status: true,
     data: {
@@ -616,11 +624,11 @@ partnerPortalRoutes.get('/summary', requirePartnerSession, async (req, res) => {
       total_spend: summary.totalSpend,
       successful_calls: summary.successfulCalls,
       failed_calls: summary.failedCalls,
-      subscription: partner.subscriptionPlan ? {
-        code: partner.subscriptionPlan.code,
-        name: partner.subscriptionPlan.name,
-        active: partner.subscriptionPlan.isActive,
-        assigned_at: partner.subscriptionActivatedAt?.toISOString() ?? null,
+      subscription: subscription ? {
+        code: subscription.code,
+        name: subscription.name,
+        active: subscription.isActive,
+        assigned_at: subscriptionOverview?.activatedAt?.toISOString() ?? null,
         renews: false
       } : null
     }

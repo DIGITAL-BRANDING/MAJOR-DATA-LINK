@@ -21,6 +21,7 @@ export async function listPartnerSubscriptionPlans() {
 
 export async function getPartnerSubscriptionOverview(partnerId: string) {
   const partner = await prisma.partner.findUnique({ where: { id: partnerId }, select: {
+    subscriptionActivatedAt: true,
     subscriptionPlan: { include: { serviceRules: { orderBy: { category: 'asc' } } } },
     pendingSubscriptionPlan: { include: { serviceRules: { orderBy: { category: 'asc' } } } }
   } });
@@ -32,7 +33,7 @@ export async function getPartnerSubscriptionOverview(partnerId: string) {
       if (metadata.plan_id === partner.pendingSubscriptionPlan.id) checkout = subscriptionCheckoutPayload(payment, metadata);
     }
   }
-  return { current: partner?.subscriptionPlan ?? null, assigned: partner?.pendingSubscriptionPlan ?? null, checkout };
+  return { current: partner?.subscriptionPlan ?? null, assigned: partner?.pendingSubscriptionPlan ?? null, activatedAt: partner?.subscriptionActivatedAt ?? null, checkout };
 }
 
 export async function savePartnerSubscriptionPlan(input: {

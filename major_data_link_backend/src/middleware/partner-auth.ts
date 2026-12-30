@@ -28,7 +28,7 @@ export async function requirePartnerApiKey(req: Request, res: Response, next: Ne
     const suppliedHash = hashPartnerApiKey(key);
     const candidates = await prisma.partnerApiKey.findMany({
       where: { keyPrefix, revokedAt: null },
-      include: { partner: true }
+      include: { partner: { select: { id: true, businessName: true, email: true, status: true } } }
     });
     const matched = candidates.find((candidate) => {
       const stored = Buffer.from(candidate.secretHash, 'hex');
@@ -67,7 +67,10 @@ export async function requirePartnerSession(req: Request, res: Response, next: N
     if (!token) return res.status(401).json({ status: false, message: 'Missing auth token' });
 
     const payload = verifyAuthToken(token, 'access');
-    const partner = await prisma.partner.findUnique({ where: { id: payload.sub } });
+    const partner = await prisma.partner.findUnique({
+      where: { id: payload.sub },
+      select: { id: true, businessName: true, email: true }
+    });
     if (!partner) {
       return res.status(401).json({ status: false, message: 'Partner account no longer exists' });
     }

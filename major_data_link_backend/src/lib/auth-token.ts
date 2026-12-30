@@ -3,6 +3,7 @@ import { nanoid } from 'nanoid';
 import { env } from '../config/env.js';
 import { ApiError } from '../middleware/error.js';
 import { prisma } from './prisma.js';
+import { PARTNER_PORTAL_PROFILE_SELECT } from './partner-select.js';
 
 type TokenType = 'access' | 'refresh';
 
@@ -199,7 +200,7 @@ export async function rotatePartnerRefreshToken(oldToken: string) {
 
   await prisma.partnerRefreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
 
-  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: payload.sub } });
+  const partner = await prisma.partner.findUniqueOrThrow({ where: { id: payload.sub }, select: PARTNER_PORTAL_PROFILE_SELECT });
   return { partner, tokens: await issuePartnerAuthTokens(partner) };
 }
 
