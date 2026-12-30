@@ -308,6 +308,7 @@ const en = {
       assignedOverview: 'Subscription assigned to your business',
       openPayment: 'View plan and payment',
       adminAssignedHint: 'Only your administrator can change your subscription plan.',
+      enabledServices: 'Services included and pricing',
       standardFunding: 'Your account is using the standard wallet-funding model. An administrator must assign a subscription plan before one can be activated.',
       pendingSetup: 'Your administrator assigned a plan, but its KatPay payment details are still being prepared. Please contact support if this remains here.',
       active: 'Active',

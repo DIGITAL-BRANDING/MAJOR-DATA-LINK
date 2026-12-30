@@ -308,6 +308,7 @@ const ha = {
       assignedOverview: 'Subscription da aka ware wa kasuwancinku',
       openPayment: 'Duba plan da biyan kuɗi',
       adminAssignedHint: 'Admin kaɗai ne zai iya canza subscription plan ɗinku.',
+      enabledServices: 'Services da aka haɗa da farashinsu',
       standardFunding: 'Asusunku yana amfani da tsohon tsarin wallet funding. Sai admin ya ware muku subscription plan kafin a kunna shi.',
       pendingSetup: 'Admin ya ware muku plan, amma ana shirya bayanan biyan KatPay. Tuntuɓi support idan wannan bai canza ba.',
       active: 'Yana aiki',

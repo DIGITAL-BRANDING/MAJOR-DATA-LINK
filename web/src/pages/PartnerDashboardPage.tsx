@@ -1209,6 +1209,21 @@ function PartnerSubscriptionsPanel() {
         <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.adminAssigned')}</p>
         <h3 className="mt-1 text-lg font-bold text-slate-900">{assigned.name}</h3>
         <p className="mt-1 text-sm text-slate-600">{t('partnerPortal.subscriptions.adminAssignedHint')}</p>
+        <div className="mt-4">
+          <p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.enabledServices')}</p>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
+            {assigned.service_rules.filter((rule) => rule.enabled).map((rule) => (
+              <div key={rule.category} className="flex items-start justify-between gap-3 rounded-lg border border-blue-100 bg-white px-3 py-2.5 text-sm">
+                <span className="font-semibold text-slate-700">{rule.label}</span>
+                <span className="shrink-0 text-right font-bold text-slate-900">
+                  {rule.fixed_price !== null
+                    ? `₦${rule.fixed_price.toLocaleString(undefined, { minimumFractionDigits: 2 })} / ${t('partnerPortal.subscriptions.request')}`
+                    : `${rule.discount_percent}% ${t('partnerPortal.subscriptions.off')}`}
+                </span>
+              </div>
+            ))}
+          </div>
+        </div>
         <div className="mt-4 flex flex-wrap items-start justify-between gap-3"><div><p className="text-xs font-bold uppercase tracking-wide text-blue-700">{t('partnerPortal.subscriptions.exactTransfer')}</p><p className="mt-1 text-2xl font-extrabold text-slate-950">₦{(checkout?.amount ?? assigned.price).toLocaleString(undefined, { minimumFractionDigits: 2 })}</p></div>{checkout && <span className={`rounded-full px-3 py-1 text-xs font-bold ${checkout.status === 'failed' || paymentStatus?.status === 'failed' ? 'bg-rose-100 text-rose-800' : checkout.status === 'review' || paymentStatus?.status === 'review' ? 'bg-amber-100 text-amber-800' : paymentStatus?.status === 'success' ? 'bg-emerald-100 text-emerald-800' : 'bg-white text-blue-800'}`}>{checkout.status === 'failed' || paymentStatus?.status === 'failed' ? t('partnerPortal.subscriptions.failed') : checkout.status === 'review' || paymentStatus?.status === 'review' ? t('partnerPortal.subscriptions.review') : paymentStatus?.status === 'success' ? t('partnerPortal.subscriptions.paid') : t('partnerPortal.subscriptions.waiting')}</span>}</div>
         {checkout?.status === 'pending' && checkout.account_number && <div className="mt-4 grid gap-2 rounded-xl border border-blue-100 bg-white p-4 text-sm sm:grid-cols-3">
           <div><p className="text-xs text-slate-500">{t('partnerPortal.subscriptions.bank')}</p><p className="font-bold text-slate-900">{checkout.bank_name ?? 'KatPay'}</p></div>
