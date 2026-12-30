@@ -1,7 +1,6 @@
 import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import pg from 'pg';
 
 process.env.ADMIN_JS_TMP_DIR ??= join(tmpdir(), 'adminjs');
 
@@ -48,13 +47,10 @@ async function assertRuntimeDatabaseSchema() {
     throw new Error('[start] DATABASE_URL is required for the post-migration schema check');
   }
 
-  const client = new pg.Client({
-    connectionString: process.env.DATABASE_URL,
-    connectionTimeoutMillis: 10_000
-  });
-  await client.connect();
+  const { PrismaClient } = await import('@prisma/client');
+  const client = new PrismaClient({ log: ['error'] });
   try {
-    const result = await client.query(`
+    const rows = await client.$queryRaw`
       SELECT table_name, column_name
       FROM information_schema.columns
       WHERE table_schema = current_schema()
@@ -63,8 +59,8 @@ async function assertRuntimeDatabaseSchema() {
           OR (table_name = 'PartnerSubscriptionPlan' AND column_name = 'id')
           OR (table_name = 'PartnerSubscriptionServiceRule' AND column_name = 'planId')
         )
-    `);
-    const found = new Set(result.rows.map((row) => `${row.table_name}.${row.column_name}`));
+    `;
+    const found = new Set(rows.map((row) => `${row.table_name}.${row.column_name}`));
     const required = [
       'Partner.subscriptionPlanId',
       'Partner.pendingSubscriptionPlanId',
@@ -80,7 +76,7 @@ async function assertRuntimeDatabaseSchema() {
     }
     console.log('[start] Runtime database schema matches the generated Prisma client');
   } finally {
-    await client.end();
+    await client.$disconnect();
   }
 }
 
