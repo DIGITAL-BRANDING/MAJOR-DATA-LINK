@@ -397,6 +397,7 @@ const ha = {
       sections: {
         auth: 'Authentication',
         wallet: 'Wallet & Funding',
+        subscriptions: 'Subscriptions',
         dataAirtime: 'Data & Airtime',
         resultPins: 'Exam Tokens',
         nin: 'NIN Slips',

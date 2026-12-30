@@ -30,6 +30,7 @@ const API_BASE = `${SHARED_API_BASE}/api/v1`;
 const SECTIONS = [
   { id: 'auth', key: 'auth' },
   { id: 'wallet', key: 'wallet' },
+  { id: 'subscriptions', key: 'subscriptions' },
   { id: 'data-airtime', key: 'dataAirtime' },
   { id: 'result-pins', key: 'resultPins' },
   { id: 'nin', key: 'nin' },
@@ -148,6 +149,55 @@ export default function PartnerApiDocsPage() {
             <ParamsTable rows={[{ name: 'amount', type: 'number', required: true, desc: 'Amount in Naira to fund' }]} />
             <ResponseExample json={`{\n  "status": true,\n  "data": { "amount": 5000, "reference": "MDL-FUND-8821", "account_number": "9019283746" }\n}`} />
           </EndpointCard>
+        </Section>
+
+        <Section id="subscriptions" icon={WalletIcon} title={t('partnerPortal.docs.sections.subscriptions')}>
+          <p className="text-slate-600">Subscription plan assignment and service pricing are managed by K-Tech administrators. These API-key endpoints return the assigned plan name, enabled services and payment details without returning the partner company's name. A partner cannot choose or switch its own plan.</p>
+          <EndpointCard method="GET" path="/subscriptions" title="View assigned plan and services" icon={WalletIcon}>
+            <ResponseExample json={`{
+  "status": true,
+  "data": {
+    "current": null,
+    "assigned": {
+      "code": "NIMC_TIER_2",
+      "name": "NIMC AGREGATOR TIER 2 = NOVICE",
+      "price": 25000,
+      "is_active": true,
+      "service_rules": [
+        { "category": "NIN_SLIPS", "label": "All NIN slips", "enabled": true, "fixed_price": 80, "discount_percent": 0 },
+        { "category": "AIRTIME", "label": "Airtime", "enabled": true, "fixed_price": null, "discount_percent": 2 }
+      ]
+    },
+    "checkout": null
+  }
+}`} />
+          </EndpointCard>
+          <EndpointCard method="POST" path="/subscriptions/checkout" title="Generate exact KatPay payment" icon={ArrowUpRight}>
+            <p className="text-sm text-slate-600">Send an empty JSON object. The server uses the plan assigned by the administrator and reuses an existing pending payment when available; do not send a plan ID.</p>
+            <ResponseExample json={`{
+  "status": true,
+  "message": "Exact KatPay subscription payment is ready.",
+  "data": {
+    "reference": "NIMC-SUB-1798635012200-NAJC7WQM",
+    "plan_name": "NIMC AGREGATOR TIER 2 = NOVICE",
+    "amount": 25000,
+    "account_number": "0123456789",
+    "account_name": "KATPAY / PARTNER NAME",
+    "bank_name": "WEMA BANK",
+    "expires_at": "2026-12-30T14:20:12.000Z",
+    "checkout_url": "https://katpay.co/pay/example",
+    "status": "pending",
+    "message": null
+  }
+}`} />
+          </EndpointCard>
+          <EndpointCard method="GET" path="/subscriptions/checkout/:reference" title="Check subscription payment status" icon={Banknote}>
+            <ResponseExample json={`{
+  "status": true,
+  "data": { "status": "pending", "reference": "NIMC-SUB-1798635012200-NAJC7WQM" }
+}`} />
+          </EndpointCard>
+          <Callout>Call these endpoints from your backend server and keep the <code>X-API-Key</code> out of public browser code.</Callout>
         </Section>
 
         <Section id="data-airtime" icon={Signal} title={t('partnerPortal.docs.sections.dataAirtime')}>

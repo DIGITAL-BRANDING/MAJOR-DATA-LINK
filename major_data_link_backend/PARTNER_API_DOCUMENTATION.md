@@ -329,15 +329,72 @@ farashin da za a caje. Kalmar sirrin portal ta shiga dashboard ce kawai.
 
 **Subscription plans:** Subscription type ana ƙirƙirawa da kuma ware shi daga
 Admin → Partner Subscriptions / Partner Lookup. Partner ba ya iya zaɓar ko sauya
-Tier daga portal. Idan admin ya ware masa plan, Partner Portal zai nuna daidai
-KatPay amount da account ɗin biyan kuɗi; ana kunna sabon plan ne bayan an tabbatar
-da biyan ainihin adadin. Har sai an tabbatar, tsohon wallet-funding arrangement
-na partner ɗin yana nan. Plan ɗin da ya kunna yana iya saita fixed price ga NIN
+Tier daga portal ko API. Partner zai iya duba plan ɗin da admin ya ware masa, ya
+samar da exact KatPay payment, sannan ya duba payment status ta waɗannan API-key
+endpoints. Ana kunna sabon plan ne bayan an tabbatar da biyan ainihin adadin. Har
+sai an tabbatar, tsohon wallet-funding arrangement na partner ɗin yana nan. Plan
+ɗin da ya kunna yana iya saita fixed price ga NIN
 slips, BVN slips, IPE, validation, personalization, da modification groups;
 Airtime da Data suna amfani da percent discount. API ɗin yana cire service groups
 da admin ya kashe daga `GET /pricing`/`GET /verification/prices`, kuma yana
 ƙin kiran su da `PARTNER_SERVICE_DISABLED`. Biyan subscription yana waje da
 partner wallet kuma ba ya canza wallet balance.
+
+**Duba assigned/current subscription:** `GET /subscriptions`
+
+```http
+GET https://k-tech.com.ng/api/v1/subscriptions
+X-API-Key: mdl_live_your_partner_api_key
+```
+
+Yana mayar da `current`, `assigned` (plan da admin ya ware amma ba a biya ba), da
+`checkout` idan akwai payment da ake jira. `service_rules` suna nuna services da
+admin ya kunna, fixed price a kowane request, ko discount na Airtime/Data.
+
+**Samar da exact KatPay payment:** `POST /subscriptions/checkout`
+
+```http
+POST https://k-tech.com.ng/api/v1/subscriptions/checkout
+X-API-Key: mdl_live_your_partner_api_key
+Content-Type: application/json
+
+{}
+```
+
+Babu `plan_id` a body; endpoint ɗin yana amfani da plan da admin ya ware wa
+partner. Idan payment yana jiran biya, endpoint zai dawo da payment ɗin da yake
+akwai maimakon ƙirƙirar wani daban.
+
+```json
+{
+  "status": true,
+  "message": "Exact KatPay subscription payment is ready.",
+  "data": {
+    "reference": "NIMC-SUB-1798635012200-NAJC7WQM",
+    "plan_name": "NIMC AGREGATOR TIER 2 = NOVICE",
+    "amount": 25000,
+    "account_number": "0123456789",
+    "account_name": "KATPAY / PARTNER NAME",
+    "bank_name": "WEMA BANK",
+    "expires_at": "2026-12-30T14:20:12.000Z",
+    "checkout_url": "https://katpay.co/pay/example",
+    "status": "pending",
+    "message": null
+  }
+}
+```
+
+**Duba biyan subscription:** `GET /subscriptions/checkout/{reference}`
+
+```http
+GET https://k-tech.com.ng/api/v1/subscriptions/checkout/NIMC-SUB-1798635012200-NAJC7WQM
+X-API-Key: mdl_live_your_partner_api_key
+```
+
+Response ɗin `data.status` zai zama `pending`, `success`, `failed`, ko `review`.
+Reference ɗin na partner account ɗin da ya ƙirƙira payment ne kawai zai yi aiki.
+Haka nan, ana iya duba wallet balance ta `GET /wallet/balance`. A kira waɗannan
+endpoints daga backend ɗin partner; kada a saka `X-API-Key` cikin browser code.
 
 **Private enterprise offer code:** Bayan partner ya yi rajista, dashboard zai
 nuna masa code kamar `KTECH-ENT-AB12CD34EF`. Wannan code na gane offer ɗin da aka

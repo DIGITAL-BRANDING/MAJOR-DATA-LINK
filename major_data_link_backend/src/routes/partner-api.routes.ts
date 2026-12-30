@@ -48,6 +48,7 @@ import { getTinPrice, TIN_DOCUMENT_MAX_BASE64_LENGTH, type TinSubmission } from 
 import { getPartnerResultPinPrices, purchasePartnerResultPin, type ExamPinType } from '../services/result-pin.service.js';
 import { assertPartnerServiceEnabled, getPartnerSubscriptionPricingRules } from '../services/partner-service-pricing.service.js';
 import { PARTNER_SUBSCRIPTION_CATEGORY_LABELS } from '../services/partner-subscription-rules.js';
+import { createPartnerSubscriptionCheckout, getPartnerSubscriptionOverview, getPartnerSubscriptionPaymentStatus } from '../services/partner-subscription.service.js';
 
 export const partnerApiRoutes = Router();
 
@@ -180,6 +181,41 @@ const purchaseLimiter = rateLimit({
 partnerApiRoutes.get('/wallet/balance', async (req, res) => {
   const partner = await prisma.partner.findUniqueOrThrow({ where: { id: req.partner!.id } });
   res.json({ status: true, data: partnerFundingResponse(partner) });
+});
+
+// API-key subscription endpoints let a partner's own server integrate plan
+// assignment, exact KatPay payment and payment status without portal cookies.
+// Only the admin-assigned plan is exposed; request bodies cannot select a tier.
+partnerApiRoutes.get('/subscriptions', async (req, res) => {
+  const result = await getPartnerSubscriptionOverview(req.partner!.id);
+  const serializePlan = (plan: NonNullable<typeof result.current>) => ({
+    id: plan.id, code: plan.code, name: plan.name, description: plan.description,
+    price: koboToNaira(plan.priceKobo), is_active: plan.isActive,
+    service_rules: plan.serviceRules.map((rule) => ({
+      category: rule.category, label: PARTNER_SUBSCRIPTION_CATEGORY_LABELS[rule.category], enabled: rule.isEnabled,
+      fixed_price: rule.unitPriceKobo === null ? null : koboToNaira(rule.unitPriceKobo),
+      discount_percent: rule.discountBasisPoints / 100
+    }))
+  });
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: true, data: {
+    current: result.current ? serializePlan(result.current) : null,
+    assigned: result.assigned ? serializePlan(result.assigned) : null,
+    checkout: result.checkout
+  } });
+});
+
+partnerApiRoutes.post('/subscriptions/checkout', async (req, res) => {
+  const checkout = await createPartnerSubscriptionCheckout(req.partner!.id);
+  res.set('Cache-Control', 'no-store');
+  res.status(201).json({ status: true, message: 'Exact KatPay subscription payment is ready.', data: checkout });
+});
+
+partnerApiRoutes.get('/subscriptions/checkout/:reference', async (req, res) => {
+  const reference = z.string().trim().min(1).max(100).parse(req.params.reference);
+  const result = await getPartnerSubscriptionPaymentStatus(req.partner!.id, reference);
+  res.set('Cache-Control', 'no-store');
+  res.json({ status: true, data: result });
 });
 
 partnerApiRoutes.post('/wallet/funding-account', async (req, res) => {
