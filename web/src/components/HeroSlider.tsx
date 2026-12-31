@@ -10,6 +10,10 @@ export type HeroSlide = {
   desc: string;
   image: string;
   alt: string;
+  primaryLabel?: string;
+  primaryTo?: string;
+  secondaryLabel?: string;
+  secondaryTo?: string;
 };
 
 type Props = {
@@ -99,11 +103,11 @@ export default function HeroSlider({
                 </Heading>
                 <p className="hs-desc">{slide.desc}</p>
                 <div className="hs-cta">
-                  <Link to={primaryTo} className="hs-btn hs-btn-primary" tabIndex={active ? 0 : -1}>
-                    {primaryLabel}
+                  <Link to={slide.primaryTo ?? primaryTo} className="hs-btn hs-btn-primary" tabIndex={active ? 0 : -1}>
+                    {slide.primaryLabel ?? primaryLabel}
                   </Link>
-                  <Link to={secondaryTo} className="hs-btn hs-btn-secondary" tabIndex={active ? 0 : -1}>
-                    {secondaryLabel}
+                  <Link to={slide.secondaryTo ?? secondaryTo} className="hs-btn hs-btn-secondary" tabIndex={active ? 0 : -1}>
+                    {slide.secondaryLabel ?? secondaryLabel}
                   </Link>
                 </div>
               </div>

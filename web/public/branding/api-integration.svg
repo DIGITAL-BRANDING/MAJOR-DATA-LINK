@@ -1,0 +1,80 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 800 700" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="72" y1="42" x2="716" y2="672" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#F5FFF1"/>
+      <stop offset="1" stop-color="#D8F8D4"/>
+    </linearGradient>
+    <linearGradient id="panel" x1="206" y1="143" x2="610" y2="553" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#133C70"/>
+      <stop offset="1" stop-color="#071B3B"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="303" y1="276" x2="499" y2="410" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#53D8B2"/>
+      <stop offset="1" stop-color="#35A8E9"/>
+    </linearGradient>
+    <filter id="shadow" x="104" y="83" width="594" height="548" color-interpolation-filters="sRGB" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="18"/>
+    </filter>
+  </defs>
+  <rect width="800" height="700" rx="32" fill="url(#bg)"/>
+  <circle cx="104" cy="119" r="49" fill="#C4F2C1" opacity=".65"/>
+  <circle cx="709" cy="568" r="72" fill="#B7EFD5" opacity=".65"/>
+  <circle cx="697" cy="126" r="13" fill="#E9B929"/>
+  <circle cx="131" cy="576" r="9" fill="#1DA985"/>
+
+  <g opacity=".25" filter="url(#shadow)">
+    <rect x="160" y="128" width="480" height="438" rx="34" fill="#09264A"/>
+  </g>
+  <rect x="160" y="116" width="480" height="438" rx="34" fill="url(#panel)"/>
+  <path d="M160 150c0-18.778 15.222-34 34-34h412c18.778 0 34 15.222 34 34v57H160v-57Z" fill="#173F73"/>
+  <circle cx="199" cy="162" r="7" fill="#FF746D"/>
+  <circle cx="224" cy="162" r="7" fill="#E9B929"/>
+  <circle cx="249" cy="162" r="7" fill="#5CD49A"/>
+  <text x="286" y="169" fill="#D8E8FF" font-family="Arial,sans-serif" font-size="16" font-weight="700" letter-spacing="1.5">K-TECH PARTNER API</text>
+
+  <rect x="196" y="231" width="408" height="242" rx="24" fill="#0A2347" stroke="#527BA9" stroke-opacity=".55" stroke-width="2"/>
+  <rect x="224" y="259" width="352" height="50" rx="13" fill="#163E70"/>
+  <circle cx="250" cy="284" r="7" fill="#6BE3BD"/>
+  <text x="271" y="290" fill="#DDEBFF" font-family="Arial,sans-serif" font-size="16" font-weight="600">Secure API connection</text>
+
+  <rect x="224" y="330" width="352" height="112" rx="16" fill="#071A36" stroke="#294D78"/>
+  <text x="250" y="369" fill="#77E2C1" font-family="Consolas,monospace" font-size="28" font-weight="700">{ }</text>
+  <text x="305" y="362" fill="#F4F8FF" font-family="Arial,sans-serif" font-size="20" font-weight="700">One integration</text>
+  <text x="305" y="390" fill="#AFC5E2" font-family="Arial,sans-serif" font-size="15">Many business services</text>
+  <path d="M251 417h202" stroke="#2E5785" stroke-width="5" stroke-linecap="round"/>
+  <path d="M251 417h124" stroke="url(#accent)" stroke-width="5" stroke-linecap="round"/>
+  <rect x="224" y="458" width="352" height="11" rx="5.5" fill="#2A507E"/>
+  <rect x="224" y="458" width="232" height="11" rx="5.5" fill="url(#accent)"/>
+
+  <g>
+    <rect x="61" y="237" width="137" height="74" rx="18" fill="#FFF" stroke="#C8EAC7" stroke-width="2"/>
+    <circle cx="91" cy="274" r="17" fill="#E5F8EE"/>
+    <path d="M83 274h16M91 266v16" stroke="#158A6B" stroke-width="3" stroke-linecap="round"/>
+    <text x="117" y="280" fill="#15395F" font-family="Arial,sans-serif" font-size="15" font-weight="700">NIN / BVN</text>
+    <path d="M198 274h44" stroke="#199C7B" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 8"/>
+  </g>
+  <g>
+    <rect x="600" y="237" width="137" height="74" rx="18" fill="#FFF" stroke="#C8EAC7" stroke-width="2"/>
+    <circle cx="630" cy="274" r="17" fill="#FFF5D5"/>
+    <path d="M622 267h16v14h-16zM625 263h10" stroke="#B7850B" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+    <text x="655" y="280" fill="#15395F" font-family="Arial,sans-serif" font-size="15" font-weight="700">CAC / TIN</text>
+    <path d="M558 274h42" stroke="#199C7B" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 8"/>
+  </g>
+  <g>
+    <rect x="76" y="437" width="137" height="74" rx="18" fill="#FFF" stroke="#C8EAC7" stroke-width="2"/>
+    <circle cx="106" cy="474" r="17" fill="#E9F2FF"/>
+    <path d="M98 479v-10l8-5 8 5v10h-16Z" stroke="#2265A8" stroke-width="2.5" stroke-linejoin="round"/>
+    <text x="132" y="480" fill="#15395F" font-family="Arial,sans-serif" font-size="15" font-weight="700">VTU</text>
+    <path d="M213 474h32" stroke="#199C7B" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 8"/>
+  </g>
+  <g>
+    <rect x="587" y="437" width="137" height="74" rx="18" fill="#FFF" stroke="#C8EAC7" stroke-width="2"/>
+    <circle cx="617" cy="474" r="17" fill="#F0E9FF"/>
+    <path d="M609 465h16v18h-16zM613 470h8M613 475h8M613 480h5" stroke="#7750B7" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="643" y="480" fill="#15395F" font-family="Arial,sans-serif" font-size="14" font-weight="700">EXAMS</text>
+    <path d="M555 474h32" stroke="#199C7B" stroke-width="3" stroke-linecap="round" stroke-dasharray="6 8"/>
+  </g>
+  <rect x="266" y="504" width="268" height="31" rx="15.5" fill="#DDF7E8"/>
+  <circle cx="287" cy="519.5" r="5" fill="#14956F"/>
+  <text x="302" y="525" fill="#126A53" font-family="Arial,sans-serif" font-size="13" font-weight="700" letter-spacing=".4">BUILT FOR PLATFORM INTEGRATION</text>
+</svg>

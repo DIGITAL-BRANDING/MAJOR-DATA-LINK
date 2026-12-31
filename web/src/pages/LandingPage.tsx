@@ -72,6 +72,7 @@ const TXT = {
     trustPartners: 'Abokan hulda masu aiki (API)',
     footerLiveChat: 'Tallafi Ta Livechat',
     heroSlides: [
+      { dark: 'API NA K-TECH', accent: 'GA KASUWANCI', desc: 'Haɗa NIN, BVN, CAC, TIN, VTU da token na jarrabawa cikin manhajarka ta Partner API guda. Duba endpoints da yadda ake fara haɗawa.', primaryLabel: 'Duba API Portal', primaryTo: '/enterprise-api', secondaryLabel: 'Karanta API Docs', secondaryTo: '/partner-docs' },
       { dark: 'SAKAMAKO', accent: 'JARRABAWA', desc: 'Sayi PIN din sakamakon WAEC, NECO da NABTEB, JAMB e-PIN, Takardar Shiga Jami\'a da Sake-buga Sakamakon JAMB, kuma a same shi cikin mintoci.' },
       { dark: 'NIN & BVN', accent: 'AYYUKA', desc: 'Tabbatar da NIN da BVN, samo slip, rajistar CAC da TIN Certificate — da sauri, lafiya, daga wallet dinka.' },
       { dark: 'DATA & AIRTIME', accent: 'CIKI', desc: 'Airtime nan take da arha data ga dukkan networks. Cika wallet dinka ta bank transfer a kowane lokaci.' },
@@ -186,6 +187,7 @@ const TXT = {
     trustPartners: 'Active API partners',
     footerLiveChat: 'Live Chat Support',
     heroSlides: [
+      { dark: 'ONE API', accent: 'MORE SERVICES', desc: 'Connect your platform to supported NIN, BVN, CAC, TIN, VTU and exam token services through one K-Tech partner API. Explore endpoints and start your integration.', primaryLabel: 'Explore API Portal', primaryTo: '/enterprise-api', secondaryLabel: 'Read API Docs', secondaryTo: '/partner-docs' },
       { dark: 'RESULT', accent: 'CHECKERS', desc: 'Buy WAEC, NECO, NABTEB and NBAIS result tokens, JAMB e-PIN, JAMB Admission Letter and JAMB Reprint services, delivered in minutes.' },
       { dark: 'NIN & BVN', accent: 'SERVICES', desc: 'Verify NIN and BVN, generate slips, and request CAC registration or a TIN certificate. Fast, secure, paid from your wallet.' },
       { dark: 'DATA & AIRTIME', accent: 'TOPUP', desc: 'Instant airtime topup and cheap data for all networks. Fund your wallet by bank transfer, any time.' },
@@ -283,6 +285,7 @@ export default function LandingPage() {
   const [verificationPrices, setVerificationPrices] = useState<Record<string, number>>({});
   const L = TXT[lang];
   const heroImages = [
+    '/branding/api-integration.svg',
     '/branding/results.png',
     '/branding/NIN_Phone_Verification.png',
     '/branding/airtime-data.jpeg',
