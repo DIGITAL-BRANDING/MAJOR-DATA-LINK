@@ -91,6 +91,7 @@ type Wallet = {
 type ApiKey = { id: string; name: string; key_prefix: string; last_used_at: string | null; revoked_at: string | null; created_at: string };
 type Summary = {
   today_calls: number; total_calls: number; total_spend: number; successful_calls: number; failed_calls: number;
+  subscription?: { code: string; name: string; active: boolean; assigned_at: string | null; renews: false } | null;
   subscription_assignment?: { code: string; name: string; price: number; payment_ready: boolean } | null;
 };
 type CallsOverviewPoint = { date: string; calls: number };
@@ -434,16 +435,18 @@ function PartnerNotificationPopup() {
 
 export default function PartnerDashboardPage() {
   const { t } = useTranslation();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
   const requestedView = searchParams.get('view') ?? 'overview';
-  const dashboardView = ['overview', 'onboarding', 'wallet', 'subscriptions', 'webhooks', 'activity', 'transactions', 'pricing'].includes(requestedView) ? requestedView : 'overview';
-  const showView = (...views: string[]) => views.includes(dashboardView);
+  const recognizedView = ['overview', 'onboarding', 'wallet', 'subscriptions', 'webhooks', 'activity', 'transactions', 'pricing'].includes(requestedView) ? requestedView : 'overview';
   const [checkedSession, setCheckedSession] = useState(false);
   const [partner, setPartner] = useState<Partner | null>(null);
   const [wallet, setWallet] = useState<Wallet | null>(null);
   const [keys, setKeys] = useState<ApiKey[]>([]);
   const [webhook, setWebhook] = useState<WebhookConfig | null>(null);
   const [summary, setSummary] = useState<Summary | null>(null);
+  const hasSubscriptionAccess = Boolean(summary?.subscription || summary?.subscription_assignment);
+  const dashboardView = recognizedView === 'subscriptions' && !hasSubscriptionAccess ? 'overview' : recognizedView;
+  const showView = (...views: string[]) => views.includes(dashboardView);
   const [callsOverview, setCallsOverview] = useState<CallsOverviewPoint[]>([]);
   const [prices, setPrices] = useState<PriceRow[]>([]);
   const [pricingCategory, setPricingCategory] = useState<'all' | PricingCategory>('all');
@@ -567,6 +570,12 @@ export default function PartnerDashboardPage() {
   }, []);
 
   useEffect(() => {
+    if (recognizedView === 'subscriptions' && summary && !hasSubscriptionAccess) {
+      setSearchParams({}, { replace: true });
+    }
+  }, [recognizedView, summary, hasSubscriptionAccess, setSearchParams]);
+
+  useEffect(() => {
     if (!partner) return;
     const timer = setTimeout(() => void loadTransactions(), 350);
     return () => clearTimeout(timer);
@@ -685,7 +694,7 @@ export default function PartnerDashboardPage() {
           </p>
         )}
 
-        <PartnerQuickLinks onLogout={logout} />
+        <PartnerQuickLinks onLogout={logout} showSubscriptions={hasSubscriptionAccess} />
 
         {showView('overview') && <section id="overview" className="relative isolate scroll-mt-24 overflow-hidden rounded-3xl bg-slate-950 bg-gradient-to-br from-slate-950 via-blue-950 to-brand-800 p-5 text-white shadow-xl shadow-blue-950/10 sm:p-8" style={{ backgroundColor: '#020617' }}>
           <div className="pointer-events-none absolute -right-20 -top-28 -z-10 h-72 w-72 rounded-full bg-cyan-400/15 blur-3xl" />
@@ -1286,7 +1295,7 @@ function PartnerSubscriptionsPanel() {
   </section>;
 }
 
-function PartnerQuickLinks({ onLogout }: { onLogout: () => void }) {
+function PartnerQuickLinks({ onLogout, showSubscriptions }: { onLogout: () => void; showSubscriptions: boolean }) {
   const { t } = useTranslation();
   const [searchParams] = useSearchParams();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -1295,7 +1304,7 @@ function PartnerQuickLinks({ onLogout }: { onLogout: () => void }) {
     ['overview', t('partnerPortal.quickLinks.overview')],
     ['onboarding', t('partnerPortal.quickLinks.onboarding')],
     ['wallet', t('partnerPortal.quickLinks.wallet')],
-    ['subscriptions', t('partnerPortal.quickLinks.subscriptions')],
+    ...(showSubscriptions ? [['subscriptions', t('partnerPortal.quickLinks.subscriptions')]] : []),
     ['webhooks', t('partnerPortal.quickLinks.webhooks')],
     ['activity', t('partnerPortal.quickLinks.activity')],
     ['transactions', t('partnerPortal.quickLinks.transactions')],
