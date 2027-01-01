@@ -11,8 +11,9 @@ import { submitIpeClearanceFV } from './franceverified-ipe-adapter.service.js';
 import { hubbuIsConfigured, hubbuService } from './hubbu.service.js';
 import { isProviderEnabled } from './provider-settings.service.js';
 import { verifyPlatformService } from './verifyplatform.service.js';
+import { hkVerifyService } from './hkverify.service.js';
 
-export type ManualDispatchProvider = 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'verifyplatform';
+export type ManualDispatchProvider = 'hkverify' | 'techhub' | 'abjiktech' | 'franceverified' | 'hubbu' | 'verifyplatform';
 type Capabilities = Partial<Record<ManualDispatchProvider, true>>;
 
 const SERVICE_PROVIDERS: Record<string, Capabilities> = {
@@ -28,12 +29,13 @@ const SERVICE_PROVIDERS: Record<string, Capabilities> = {
   NIN_VALIDATION_UPDATE_RECORDS: { techhub: true, verifyplatform: true },
   NIN_PERSONALIZATION: { techhub: true, abjiktech: true, verifyplatform: true },
   BVN_RETRIEVAL: { techhub: true, abjiktech: true, verifyplatform: true },
-  IPE_CLEARANCE: { techhub: true, abjiktech: true, franceverified: true, hubbu: true, verifyplatform: true }
+  IPE_CLEARANCE: { hkverify: true, techhub: true, abjiktech: true, franceverified: true, hubbu: true, verifyplatform: true }
 };
 
 export function manualDispatchProviders(service: string): ManualDispatchProvider[] {
   const supported = SERVICE_PROVIDERS[service];
   const providers: ManualDispatchProvider[] = [];
+  if (supported?.hkverify) providers.push('hkverify');
   if (supported?.techhub) providers.push('techhub');
   if (supported?.abjiktech) providers.push('abjiktech');
   if (supported?.franceverified) providers.push('franceverified');
@@ -45,6 +47,7 @@ export function manualDispatchProviders(service: string): ManualDispatchProvider
 export async function manualDispatchProviderConfigured(service: string, provider: ManualDispatchProvider): Promise<boolean> {
   if (!manualDispatchProviders(service).includes(provider)) return false;
   if (!await isProviderEnabled(provider)) return false;
+  if (provider === 'hkverify') return hkVerifyService.isConfigured();
   if (provider === 'franceverified') return Boolean(env.FRANCEVERIFIED_API_KEY);
   if (provider === 'abjiktech') return Boolean(env.ABJIKTECH_API_KEY);
   if (provider === 'hubbu') return hubbuIsConfigured();
@@ -56,7 +59,8 @@ export async function manualDispatchProviderConfigured(service: string, provider
 }
 
 function providerDisplayName(provider: ManualDispatchProvider) {
-  return provider === 'techhub' ? 'Techhub'
+  return provider === 'hkverify' ? 'HK Verify'
+    : provider === 'techhub' ? 'Techhub'
     : provider === 'abjiktech' ? 'AbjikTech'
       : provider === 'franceverified' ? 'FranceVerified' : provider === 'verifyplatform' ? 'VerifyPlatform' : 'Hubbu';
 }
@@ -137,7 +141,9 @@ async function submitToProvider(service: string, provider: ManualDispatchProvide
         : techhubService.submitBvnRetrieval(bvnRetrievalParams);
     }
     case 'IPE_CLEARANCE':
-      return provider === 'verifyplatform'
+      return provider === 'hkverify'
+        ? hkVerifyService.submitIpe(requiredString(pii, 'tracking_id'))
+        : provider === 'verifyplatform'
         ? ipeType === 'modification_ipe' ? verifyPlatformService.submitIpeModification(requiredString(pii, 'tracking_id')) : verifyPlatformService.submitIpe(requiredString(pii, 'tracking_id'))
         : provider === 'abjiktech'
         ? abjikTicketService.submitIpeClearance(requiredString(pii, 'tracking_id'))

@@ -23,7 +23,7 @@ function metadataRecord(value: unknown): Record<string, unknown> {
 
 function preferredProvider(value: unknown): ManualDispatchProvider | null {
   if (value === 'none') return null;
-  return value === 'abjiktech' || value === 'franceverified' || value === 'hubbu' || value === 'verifyplatform' || value === 'techhub' ? value : 'techhub';
+  return value === 'hkverify' || value === 'abjiktech' || value === 'franceverified' || value === 'hubbu' || value === 'verifyplatform' || value === 'techhub' ? value : 'techhub';
 }
 
 async function fetchCandidates(source: QueueSource, cutoff: Date, service: string): Promise<Candidate[]> {
