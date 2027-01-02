@@ -397,8 +397,8 @@ async function checkIpeClearance(partnerId: string, ticketId: string, force = fa
     if (transaction) await createPartnerRequestUpdate({
       transactionId: transaction.id,
       message: review?.status === 'awaiting_admin'
-        ? 'HK Verify reports that this IPE clearance request failed. It is under admin review; no refund decision has been made.'
-        : 'HK Verify still reports this IPE clearance request as pending. It remains in progress; no new request was submitted and no additional charge was made.'
+        ? 'This IPE clearance request has been reported as failed and is under admin review. No refund decision has been made.'
+        : 'This IPE clearance request is still pending and remains in progress. No new request was submitted and no additional charge was made.'
     });
   }
   return result;

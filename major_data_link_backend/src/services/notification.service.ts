@@ -4,6 +4,7 @@ import { prisma } from '../lib/prisma.js';
 import { getFirebaseAdmin } from '../lib/firebase.js';
 import { env } from '../config/env.js';
 import { sendWebPushToOwner, type WebPushPayload } from './web-push.service.js';
+import { scrubProviderBrand, scrubProviderBrandDeep } from '../lib/provider-brand.js';
 
 /** Where a partner lands when they tap a browser alert. */
 const PARTNER_PORTAL_PATH = '/partner-dashboard';
@@ -309,12 +310,15 @@ export async function notifyPartner(params: {
   data?: Prisma.InputJsonValue;
   dedupeKey?: string;
 }) {
+  const title = scrubProviderBrand(params.title);
+  const body = scrubProviderBrand(params.body);
+  const data = params.data === undefined ? undefined : scrubProviderBrandDeep(params.data);
   const row = params.dedupeKey
     ? await prisma.partnerNotification.upsert({ where: { dedupeKey: params.dedupeKey }, create: {
-        id: nanoid(), partnerId: params.partnerId, type: params.type, title: params.title, body: params.body, data: params.data, dedupeKey: params.dedupeKey
+        id: nanoid(), partnerId: params.partnerId, type: params.type, title, body, data, dedupeKey: params.dedupeKey
       }, update: {} })
-    : await prisma.partnerNotification.create({ data: { id: nanoid(), partnerId: params.partnerId, type: params.type, title: params.title, body: params.body, data: params.data } });
-  if (!params.dedupeKey) pushToPartners([params.partnerId], { title: params.title, body: params.body, url: PARTNER_PORTAL_PATH, tag: 'partner-notification' });
+    : await prisma.partnerNotification.create({ data: { id: nanoid(), partnerId: params.partnerId, type: params.type, title, body, data } });
+  if (!params.dedupeKey) pushToPartners([params.partnerId], { title, body, url: PARTNER_PORTAL_PATH, tag: 'partner-notification' });
   return row;
 }
 
@@ -341,6 +345,8 @@ export async function notifyPartnerSafely(params: Parameters<typeof notifyPartne
  */
 export async function fanOutPartnerBroadcast(broadcastId: string) {
   const broadcast = await prisma.partnerNotificationBroadcast.findUniqueOrThrow({ where: { id: broadcastId } });
+  const title = scrubProviderBrand(broadcast.title);
+  const body = scrubProviderBrand(broadcast.body);
   const targetPartnerIds = Array.isArray(broadcast.targetPartnerIds) ? (broadcast.targetPartnerIds as string[]) : undefined;
   const targetPartners = await resolveAudiencePartnerIds(broadcast.audience, targetPartnerIds);
 
@@ -350,8 +356,8 @@ export async function fanOutPartnerBroadcast(broadcastId: string) {
         id: nanoid(),
         partnerId: p.id,
         type: broadcast.type,
-        title: broadcast.title,
-        body: broadcast.body,
+        title,
+        body,
         broadcastId: broadcast.id,
         imageKey: broadcast.imageKey,
         showAsPopup: broadcast.showAsPopup
@@ -359,7 +365,7 @@ export async function fanOutPartnerBroadcast(broadcastId: string) {
     });
     pushToPartners(
       targetPartners.map((p) => p.id),
-      { title: broadcast.title, body: broadcast.body, url: PARTNER_PORTAL_PATH, tag: `partner-broadcast-${broadcast.id}` }
+      { title, body, url: PARTNER_PORTAL_PATH, tag: `partner-broadcast-${broadcast.id}` }
     );
   }
 
