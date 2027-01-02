@@ -222,6 +222,7 @@ async function submitPartnerAsync(params: {
 async function checkPartnerAsync(params: {
   partnerId: string; ticketId: string;
   force?: boolean;
+  suppressProgressUpdate?: boolean;
   callByProvider: Partial<Record<VerificationProvider, (ticketId: string) => ReturnType<typeof techhubService.checkNinValidation>>>;
 }): Promise<PartnerAsyncStatusResult> {
   // A ticket can have a later, audited recovery request after an erroneous
@@ -279,7 +280,7 @@ async function checkPartnerAsync(params: {
     }
     if (result.status === 'pending') {
       const providerMessage = providerProgressMessage(result.response ?? (result.raw && typeof result.raw === 'object' && !Array.isArray(result.raw) ? result.raw as Record<string, unknown> : null));
-      if (providerMessage && metadata.provider_partner_update !== providerMessage) {
+      if (!params.suppressProgressUpdate && providerMessage && metadata.provider_partner_update !== providerMessage) {
         try {
           await createPartnerRequestUpdate({ transactionId: transaction.id, message: providerMessage });
           await prisma.partnerTransaction.update({
@@ -343,6 +344,64 @@ async function checkPartnerAsync(params: {
   } finally {
     if (isFranceVerified) franceVerifiedChecksInFlight.delete(transaction.id);
   }
+}
+
+function isMisclassifiedHkIpeFailure(transaction: {
+  provider: string | null;
+  status: TransactionStatus;
+  metadata: unknown;
+}) {
+  const metadata = transaction.metadata && typeof transaction.metadata === 'object' && !Array.isArray(transaction.metadata)
+    ? transaction.metadata as Record<string, unknown> : {};
+  const review = metadata.manual_failure_review && typeof metadata.manual_failure_review === 'object'
+    ? metadata.manual_failure_review as Record<string, unknown> : {};
+  return transaction.provider === 'hkverify' && transaction.status === TransactionStatus.FAILED && metadata.service === 'IPE_CLEARANCE' &&
+    (review.resolution === 'automatic_non_refundable_service' || metadata.failure_reason === 'Personalization failed; this service is non-refundable.');
+}
+
+async function recheckMisclassifiedHkIpe(partnerId: string, ticketId: string) {
+  const transaction = await prisma.partnerTransaction.findFirst({
+    where: { partnerId, provider: 'hkverify', providerRef: ticketId, status: TransactionStatus.FAILED },
+    orderBy: { createdAt: 'desc' }
+  });
+  if (!transaction || !isMisclassifiedHkIpeFailure(transaction)) return false;
+
+  const metadata = (transaction.metadata as Record<string, unknown> | null) ?? {};
+  const previousFailureReason = typeof metadata.failure_reason === 'string' ? metadata.failure_reason : undefined;
+  const checkedAt = new Date().toISOString();
+  const correctedMetadata = { ...metadata };
+  delete correctedMetadata.failure_reason;
+  delete correctedMetadata.manual_failure_review;
+  correctedMetadata.historical_status_correction = {
+    reason: 'IPE request was previously labelled as a non-refundable personalization failure.',
+    previous_failure_reason: previousFailureReason,
+    reopened_at: checkedAt
+  };
+  const reopened = await prisma.partnerTransaction.updateMany({
+    where: { id: transaction.id, status: TransactionStatus.FAILED },
+    data: { status: TransactionStatus.PENDING, metadata: correctedMetadata as Prisma.InputJsonValue }
+  });
+  return reopened.count > 0;
+}
+
+async function checkIpeClearance(partnerId: string, ticketId: string, force = false) {
+  const reopened = force ? await recheckMisclassifiedHkIpe(partnerId, ticketId) : false;
+  const result = await checkPartnerAsync({ partnerId, ticketId, force, suppressProgressUpdate: reopened,
+    callByProvider: { hkverify: (id) => hkVerifyService.checkIpe(id), techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), verifyplatform: (id) => verifyPlatformService.checkIpe(id) } });
+
+  if (reopened && result.status === 'pending') {
+    const transaction = await prisma.partnerTransaction.findFirst({
+      where: { partnerId, provider: 'hkverify', providerRef: ticketId }, orderBy: { createdAt: 'desc' }, select: { id: true, metadata: true }
+    });
+    const review = (transaction?.metadata as Record<string, unknown> | null)?.manual_failure_review as Record<string, unknown> | undefined;
+    if (transaction) await createPartnerRequestUpdate({
+      transactionId: transaction.id,
+      message: review?.status === 'awaiting_admin'
+        ? 'HK Verify reports that this IPE clearance request failed. It is under admin review; no refund decision has been made.'
+        : 'HK Verify still reports this IPE clearance request as pending. It remains in progress; no new request was submitted and no additional charge was made.'
+    });
+  }
+  return result;
 }
 
 /**
@@ -845,7 +904,7 @@ export const partnerVerification = {
     partnerIpeType: ipeType,
     callByProvider: { hkverify: () => hkVerifyService.submitIpe(trackingId), techhub: () => techhubService.submitIpeClearance(trackingId, ipeType), franceverified: () => submitIpeClearanceFV(trackingId, ipeType), verifyplatform: () => ipeType === 'modification_ipe' ? verifyPlatformService.submitIpeModification(trackingId) : verifyPlatformService.submitIpe(trackingId) }
   }),
-  checkIpeClearance: (partnerId: string, ticketId: string, force = false) => checkPartnerAsync({ partnerId, ticketId, force, callByProvider: { hkverify: (id) => hkVerifyService.checkIpe(id), techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), verifyplatform: (id) => verifyPlatformService.checkIpe(id) } }),
+  checkIpeClearance,
   submitPersonalization: (partnerId: string, trackingId: string, idempotencyKey: string) => submitPartnerAsync({ partnerId, service: 'NIN_PERSONALIZATION', description: 'NIN personalization request', operational: {}, pii: { tracking_id: trackingId }, idempotencyKey, callByProvider: { techhub: () => techhubService.submitPersonalization(trackingId), verifyplatform: () => verifyPlatformService.submitPersonalization(trackingId) } }),
   checkPersonalization: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkPersonalization(id), abjiktech: (id) => abjikTicketService.checkPersonalization(id), verifyplatform: (id) => verifyPlatformService.checkPersonalization(id) } }),
   submitBvnRetrieval: (partnerId: string, values: { first_name: string; last_name: string; phone_number: string }, idempotencyKey: string) => submitPartnerAsync({
