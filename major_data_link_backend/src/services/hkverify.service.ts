@@ -106,13 +106,17 @@ function duplicateTicket(kind: 'ipe' | 'validation', identifier: string) {
 }
 
 function statusResult(body: ApiObject, key: 'ipe' | 'validation', suppliedTicket: string): TechhubAsyncStatusResult {
-  const status = typeof body.status === 'string' ? body.status.toLowerCase() : '';
-  const pendingStatuses = ['pending', 'processing', 'queued'];
+  const data = asObject(body.data) ?? {};
+  const result = asObject(body.result) ?? {};
+  const status = (firstString(data, 'status', 'state', 'outcome') ?? firstString(result, 'status', 'state', 'outcome') ?? firstString(body, 'status', 'state', 'outcome') ?? '')
+    .toLowerCase().replace(/[_-]+/g, ' ').trim();
   const successStatuses = key === 'ipe' ? ['completed', 'success'] : ['validated', 'completed', 'success'];
-  const state = pendingStatuses.includes(status) ? 'pending' : successStatuses.includes(status) ? 'success' : 'failed';
+  // An unfamiliar or absent state cannot establish that a paid request failed.
+  const state = successStatuses.includes(status) || status === 'successful' ? 'success'
+    : ['failed', 'failure', 'rejected', 'declined'].includes(status) ? 'failed' : 'pending';
   const response = state === 'success'
-    ? Object.fromEntries(Object.entries(body).filter(([name]) => !['success', 'status', 'message', 'transaction_id', 'ticket_id', 'price', 'balance'].includes(name)))
-    : null;
+    ? (Object.keys(data).length ? data : Object.keys(result).length ? result : Object.fromEntries(Object.entries(body).filter(([name]) => !['success', 'status', 'message', 'transaction_id', 'ticket_id', 'price', 'balance'].includes(name))))
+    : state === 'failed' ? { message: messageOf(data, messageOf(body, 'The provider reported a failed request.')) } : null;
   return { ticketId: ticket(body, 'transaction_id', 'ticket_id') ?? suppliedTicket, status: state, response, raw: body };
 }
 
@@ -142,9 +146,10 @@ export const hkVerifyService = {
     const byTrackingId = ticketId.startsWith('HKTRACK:');
     const identifier = ticketId.replace(/^HKTRACK:/, '');
     const { response, body } = await post('ipe_status.php', byTrackingId ? { trackingID: identifier } : { transaction_id: identifier });
-    return response.ok && body.success === true
-      ? statusResult(body, 'ipe', ticketId)
-      : { ticketId, status: response.status === 404 ? 'failed' : 'pending', response: null, raw: body };
+    // A missing status record or an unsuccessful lookup does not prove that
+    // the original submission failed. The provider may still be processing it.
+    if (!response.ok) return { ticketId, status: 'pending', response: null, raw: body };
+    return statusResult(body, 'ipe', ticketId);
   },
   async submitNinValidation(nin: string, validationType?: string): Promise<TechhubAsyncSubmitResult> {
     const errorType = VALIDATION_TYPES[validationType ?? ''];

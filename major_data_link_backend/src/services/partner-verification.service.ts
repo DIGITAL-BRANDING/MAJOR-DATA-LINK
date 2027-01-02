@@ -242,7 +242,7 @@ async function checkPartnerAsync(params: {
   const manualDispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
   const failureReview = metadata.manual_failure_review as Record<string, unknown> | undefined;
   if (manualDispatch?.status === 'submitted') {
-    if (failureReview?.status === 'awaiting_admin') return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
+    if (failureReview?.status === 'awaiting_admin' && !(transaction.provider === 'hkverify' && params.force)) return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
     const lastChecked = Date.parse(String(metadata.provider_status_checked_at ?? ''));
     if (!params.force && Number.isFinite(lastChecked) && Date.now() - lastChecked < 20 * 60_000) return { reference: transaction.reference, ticketId: params.ticketId, status: 'pending', response: null };
   }
@@ -263,7 +263,7 @@ async function checkPartnerAsync(params: {
 
   try {
     const checkedAt = new Date().toISOString();
-    const checkedMetadata = { ...metadata, provider_status_checked_at: checkedAt };
+    const checkedMetadata: Record<string, unknown> = { ...metadata, provider_status_checked_at: checkedAt };
     // Persist before the provider call. This is the durable backoff timestamp
     // used by the worker, including when the provider returns an error envelope.
     await prisma.partnerTransaction.update({
@@ -273,6 +273,10 @@ async function checkPartnerAsync(params: {
 
     const providerTicketId = transaction.providerRef && transaction.provider !== 'manual' ? transaction.providerRef : params.ticketId;
     const result = await call(providerTicketId);
+    if (transaction.provider === 'hkverify' && params.force && result.status !== 'failed' && failureReview?.status === 'awaiting_admin') {
+      delete checkedMetadata.manual_failure_review;
+      await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: checkedMetadata as Prisma.InputJsonValue } });
+    }
     if (result.status === 'pending') {
       const providerMessage = providerProgressMessage(result.response ?? (result.raw && typeof result.raw === 'object' && !Array.isArray(result.raw) ? result.raw as Record<string, unknown> : null));
       if (providerMessage && metadata.provider_partner_update !== providerMessage) {
@@ -297,7 +301,15 @@ async function checkPartnerAsync(params: {
         undefined, { pii: mergeSealedPII(metadata.pii, { response: result.response, check_raw: result.raw }), service: metadata.service, result: result.response, provider_raw_response: result.raw }, true);
       return { reference: transaction.reference, ticketId: result.ticketId, status: 'success', response: result.response };
     }
-    if (manualDispatch?.status === 'submitted') {
+    if (manualDispatch?.status === 'submitted' && transaction.provider === 'hkverify' && metadata.service === 'IPE_CLEARANCE') {
+      const detectedAt = new Date().toISOString();
+      await prisma.partnerTransaction.update({ where: { id: transaction.id }, data: { metadata: {
+        ...checkedMetadata, manual_failure_review: { status: 'awaiting_admin', detected_at: detectedAt },
+        pii: mergeSealedPII(metadata.pii, { response: result.response, check_raw: result.raw })
+      } as Prisma.InputJsonValue } });
+      return { reference: transaction.reference, ticketId: result.ticketId, status: 'pending', response: null };
+    }
+    if (manualDispatch?.status === 'submitted' && metadata.service === 'NIN_PERSONALIZATION') {
       const detectedAt = new Date().toISOString();
       const failedMetadata = {
         ...checkedMetadata,
@@ -344,19 +356,20 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5, forc
   const transactions = await prisma.partnerTransaction.findMany({
     where: {
       status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] },
-      provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
+      provider: { in: ['hkverify', 'techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
       type: TransactionType.IDENTITY_SERVICE_REQUEST,
       providerRef: { not: null },
       NOT: [
         { metadata: { path: ['provider_outcome'], equals: 'unconfirmed' } },
-        { metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
+        { provider: { not: 'hkverify' }, metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
       ],
-      OR: force ? [{ provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] } }] : [
+      OR: force ? [{ provider: { in: ['hkverify', 'techhub', 'abjiktech', 'franceverified', 'verifyplatform'] } }] : [
         { provider: 'franceverified', updatedAt: { lte: new Date(now - FRANCEVERIFIED_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
         { provider: 'techhub', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
         { provider: 'abjiktech', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
         { provider: 'verifyplatform', updatedAt: { lte: new Date(now - TECHHUB_STATUS_POLL_INTERVAL_MS) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
-        { provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] }, updatedAt: { lte: new Date(now - 20 * 60_000) }, metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } }
+        { provider: 'hkverify', updatedAt: { lte: new Date(now - 20 * 60_000) }, NOT: { metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } } },
+        { provider: { in: ['hkverify', 'techhub', 'abjiktech', 'franceverified', 'verifyplatform'] }, updatedAt: { lte: new Date(now - 20 * 60_000) }, metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' } }
       ]
     },
     orderBy: { updatedAt: 'asc' }, take: limit
@@ -368,7 +381,8 @@ export async function reconcilePendingPartnerVerificationTickets(limit = 5, forc
     if (service === 'NIN_PERSONALIZATION') {
       await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkPersonalization(id), abjiktech: (id: string) => abjikTicketService.checkPersonalization(id), verifyplatform: (id: string) => verifyPlatformService.checkPersonalization(id) } });
     } else if (service === 'IPE_CLEARANCE') {
-      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkIpeClearance(id), abjiktech: (id: string) => abjikTicketService.checkIpeClearance(id), franceverified: (id: string) => checkIpeClearanceFV(id), verifyplatform: (id: string) => verifyPlatformService.checkIpe(id) } });
+      const recheckHkReview = transaction.provider === 'hkverify' && (metadata?.manual_failure_review as Record<string, unknown> | undefined)?.status === 'awaiting_admin';
+      await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force: force || recheckHkReview, callByProvider: { hkverify: (id: string) => hkVerifyService.checkIpe(id), techhub: (id: string) => techhubService.checkIpeClearance(id), abjiktech: (id: string) => abjikTicketService.checkIpeClearance(id), franceverified: (id: string) => checkIpeClearanceFV(id), verifyplatform: (id: string) => verifyPlatformService.checkIpe(id) } });
     } else if (typeof service === 'string' && service.startsWith('NIN_VALIDATION_')) {
       await checkPartnerAsync({ partnerId: transaction.partnerId, ticketId, force, callByProvider: { techhub: (id: string) => techhubService.checkNinValidation(id), abjiktech: (id: string) => abjikTicketService.checkNinValidation(id), franceverified: (id: string) => checkNinValidationFV(id), verifyplatform: (id: string) => verifyPlatformService.checkNinValidation(id) } });
     } else if (service === 'BVN_RETRIEVAL') {
@@ -831,7 +845,7 @@ export const partnerVerification = {
     partnerIpeType: ipeType,
     callByProvider: { hkverify: () => hkVerifyService.submitIpe(trackingId), techhub: () => techhubService.submitIpeClearance(trackingId, ipeType), franceverified: () => submitIpeClearanceFV(trackingId, ipeType), verifyplatform: () => ipeType === 'modification_ipe' ? verifyPlatformService.submitIpeModification(trackingId) : verifyPlatformService.submitIpe(trackingId) }
   }),
-  checkIpeClearance: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { hkverify: (id) => hkVerifyService.checkIpe(id), techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), verifyplatform: (id) => verifyPlatformService.checkIpe(id) } }),
+  checkIpeClearance: (partnerId: string, ticketId: string, force = false) => checkPartnerAsync({ partnerId, ticketId, force, callByProvider: { hkverify: (id) => hkVerifyService.checkIpe(id), techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), verifyplatform: (id) => verifyPlatformService.checkIpe(id) } }),
   submitPersonalization: (partnerId: string, trackingId: string, idempotencyKey: string) => submitPartnerAsync({ partnerId, service: 'NIN_PERSONALIZATION', description: 'NIN personalization request', operational: {}, pii: { tracking_id: trackingId }, idempotencyKey, callByProvider: { techhub: () => techhubService.submitPersonalization(trackingId), verifyplatform: () => verifyPlatformService.submitPersonalization(trackingId) } }),
   checkPersonalization: (partnerId: string, ticketId: string) => checkPartnerAsync({ partnerId, ticketId, callByProvider: { techhub: (id) => techhubService.checkPersonalization(id), abjiktech: (id) => abjikTicketService.checkPersonalization(id), verifyplatform: (id) => verifyPlatformService.checkPersonalization(id) } }),
   submitBvnRetrieval: (partnerId: string, values: { first_name: string; last_name: string; phone_number: string }, idempotencyKey: string) => submitPartnerAsync({

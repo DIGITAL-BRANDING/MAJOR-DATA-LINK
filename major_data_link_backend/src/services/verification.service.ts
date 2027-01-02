@@ -1967,6 +1967,7 @@ async function submitAsyncService(params: {
 async function checkAsyncServiceStatus(params: {
   userId: string;
   ticketId: string;
+  force?: boolean;
   callByProvider: Partial<Record<VerificationProvider, (ticketId: string) => Promise<TechhubAsyncStatusResult>>>;
 }): Promise<AsyncStatusResult> {
   const transaction = await prisma.transaction.findFirst({
@@ -1999,11 +2000,12 @@ async function checkAsyncServiceStatus(params: {
   const manualDispatch = metadata.manual_dispatch as Record<string, unknown> | undefined;
   const failureReview = metadata.manual_failure_review as Record<string, unknown> | undefined;
   if (manualDispatch?.status === 'submitted') {
-    if (failureReview?.status === 'awaiting_admin') return { ticketId: params.ticketId, status: 'pending', response: null };
+    if (failureReview?.status === 'awaiting_admin' && !(transaction.provider === 'hkverify' && params.force)) return { ticketId: params.ticketId, status: 'pending', response: null };
     const lastChecked = Date.parse(String(metadata.provider_status_checked_at ?? ''));
-    if (Number.isFinite(lastChecked) && Date.now() - lastChecked < 30 * 60_000) return { ticketId: params.ticketId, status: 'pending', response: null };
+    if (!params.force && Number.isFinite(lastChecked) && Date.now() - lastChecked < 20 * 60_000) return { ticketId: params.ticketId, status: 'pending', response: null };
   }
-  const existingMetadata = metadata;
+  const existingMetadata = { ...metadata };
+  if (provider === 'hkverify' && params.force && failureReview?.status === 'awaiting_admin') delete existingMetadata.manual_failure_review;
   const service = typeof metadata.service === 'string' ? metadata.service : transaction.type.toLowerCase();
   if (metadata.provider_outcome === 'unconfirmed' && !realProviderTicket(metadata)) {
     await prisma.transaction.update({ where: { id: transaction.id }, data: { status: TransactionStatus.FAILED, metadata: {
@@ -2117,18 +2119,18 @@ async function checkAsyncServiceStatus(params: {
   return { ticketId: result.ticketId, status: 'failed', response: { message: publicVerificationMessage(result.response?.message, 'Your request could not be completed. Please check the details and try again.') } };
 }
 
-const MANUAL_STATUS_POLL_MS = 30 * 60_000;
+const MANUAL_STATUS_POLL_MS = 20 * 60_000;
 /** Background polling for provider tickets submitted from Admin manual dispatch. */
 export async function reconcilePendingManualCustomerTickets(limit = 20, force = false) {
   const cutoff = new Date(Date.now() - MANUAL_STATUS_POLL_MS);
   const transactions = await prisma.transaction.findMany({
     where: {
       status: { in: [TransactionStatus.PENDING, TransactionStatus.PROCESSING] },
-      provider: { in: ['techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
+      provider: { in: ['hkverify', 'techhub', 'abjiktech', 'franceverified', 'verifyplatform'] },
       providerRef: { not: null },
       ...(force ? {} : { updatedAt: { lte: cutoff } }),
       metadata: { path: ['manual_dispatch', 'status'], equals: 'submitted' },
-      NOT: { metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
+      NOT: { provider: { not: 'hkverify' }, metadata: { path: ['manual_failure_review', 'status'], equals: 'awaiting_admin' } }
     }, orderBy: { updatedAt: 'asc' }, take: limit
   });
   await Promise.allSettled(transactions.map(async (tx) => {
@@ -2136,7 +2138,7 @@ export async function reconcilePendingManualCustomerTickets(limit = 20, force = 
     const args = { userId: tx.userId, ticketId: tx.providerRef! };
     if (service === 'NIN_PERSONALIZATION') return checkPersonalizationStatus(args);
     if (service === 'BVN_RETRIEVAL') return checkBvnRetrievalStatus(args);
-    if (service === 'IPE_CLEARANCE') return checkIpeClearanceStatus(args);
+    if (service === 'IPE_CLEARANCE') return checkIpeClearanceStatus({ ...args, force: force || (tx.provider === 'hkverify' && ((tx.metadata as Record<string, unknown> | null)?.manual_failure_review as Record<string, unknown> | undefined)?.status === 'awaiting_admin') });
     if (service.startsWith('NIN_VALIDATION_')) return checkNinValidationStatus(args);
     if (service === 'NIN_DELINKING') return checkDelinkingStatus(args);
   }));
@@ -2264,10 +2266,11 @@ export function submitIpeClearance(params: {
     }
   });
 }
-export function checkIpeClearanceStatus(params: { userId: string; ticketId: string }) {
+export function checkIpeClearanceStatus(params: { userId: string; ticketId: string; force?: boolean }) {
   return checkAsyncServiceStatus({
     userId: params.userId,
     ticketId: params.ticketId,
+    force: params.force,
     callByProvider: { techhub: (id) => techhubService.checkIpeClearance(id), abjiktech: (id) => abjikTicketService.checkIpeClearance(id), franceverified: (id) => checkIpeClearanceFV(id), hubbu: hubbuPendingStatus, verifyplatform: (id) => verifyPlatformService.checkIpe(id), hkverify: (id) => hkVerifyService.checkIpe(id) }
   });
 }

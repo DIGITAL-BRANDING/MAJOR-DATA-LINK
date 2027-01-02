@@ -272,7 +272,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
         const tx = await prisma.partnerTransaction.findUnique({ where: { id } });
         const service = serviceName(tx?.metadata);
         if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['hkverify', 'techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL', 'NIN_DELINKING'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
-        const result = service === 'IPE_CLEARANCE' ? await partnerVerification.checkIpeClearance(tx.partnerId, tx.providerRef ?? '')
+        const result = service === 'IPE_CLEARANCE' ? await partnerVerification.checkIpeClearance(tx.partnerId, tx.providerRef ?? '', true)
           : service === 'NIN_PERSONALIZATION' ? await partnerVerification.checkPersonalization(tx.partnerId, tx.providerRef ?? '')
              : service === 'BVN_RETRIEVAL' ? await partnerVerification.checkBvnRetrieval(tx.partnerId, tx.providerRef ?? '')
                : service === 'NIN_DELINKING' ? await partnerVerification.checkDelinking(tx.partnerId, tx.providerRef ?? '')
@@ -287,7 +287,7 @@ export function registerManualProviderDispatchRoutes(router: Router) {
         const tx = await prisma.transaction.findUnique({ where: { id } });
         const service = serviceName(tx?.metadata);
         if (!tx || (tx.status !== TransactionStatus.PENDING && tx.status !== TransactionStatus.PROCESSING) || !['hkverify', 'techhub', 'abjiktech', 'franceverified', 'verifyplatform'].includes(tx.provider ?? '') || !['IPE_CLEARANCE', 'NIN_PERSONALIZATION', 'BVN_RETRIEVAL', 'NIN_DELINKING'].includes(service) && !service.startsWith('NIN_VALIDATION_')) throw new Error('Request is not an active ticket-based provider request.');
-        const result = service === 'IPE_CLEARANCE' ? await checkIpeClearanceStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
+        const result = service === 'IPE_CLEARANCE' ? await checkIpeClearanceStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '', force: true })
           : service === 'NIN_PERSONALIZATION' ? await checkPersonalizationStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
              : service === 'BVN_RETRIEVAL' ? await checkBvnRetrievalStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
                : service === 'NIN_DELINKING' ? await checkDelinkingStatus({ userId: tx.userId, ticketId: tx.providerRef ?? '' })
